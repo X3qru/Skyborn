@@ -107,9 +107,9 @@ const QUALITY = {
     samples: 0,
     shadows: true,
     shadow: 1024,
-    shadowEvery: 3,
-    reflect: 0.25,
-    reflectEvery: 2,
+    shadowEvery: 4,
+    reflect: 0.2,
+    reflectEvery: 3,
     bloom: true,
     fastComp: true,
     cloudScale: 0.34,
@@ -321,7 +321,7 @@ export class Game {
   private disposed = false;
   private needsRender = false;
   private loadStart = performance.now();
-  private resScale = 1;
+  private resScale = window.matchMedia?.("(pointer: coarse)").matches ? 0.7 : 1;
   private perfTime = 0;
   private perfFrames = 0;
   private fps = 60;
@@ -638,9 +638,10 @@ export class Game {
     const now = performance.now();
     if (now - this.lastRescale < 4000) return;
     const q = QUALITY[this.quality];
-    if (avg > 0.024 && this.resScale > 0.55) {
-      // Headroom first: cheaper clouds, then a slightly lower render scale.
-      this.resScale = Math.max(0.55, this.resScale - 0.12);
+    if (avg > 0.024 && this.resScale > 0.4) {
+      // Headroom first: cheaper clouds, then a lower render scale (bigger
+      // steps when frame times are really bad so it settles fast).
+      this.resScale = Math.max(0.4, this.resScale - (avg > 0.034 ? 0.2 : 0.12));
       if (this.post) this.post.cloudScale = Math.max(0.12, this.post.cloudScale * 0.82);
       this.lastRescale = now;
       this.resize();

@@ -77,7 +77,7 @@ function defaultQuality(): Quality {
   if (q === "low" || q === "medium" || q === "high") return q;
   const cores = navigator.hardwareConcurrency ?? 4;
   if (cores <= 2) return "potato";
-  if (isTouch) return cores <= 4 ? "potato" : "low";
+  if (isTouch) return "potato";
   return cores >= 8 ? "high" : "medium";
 }
 

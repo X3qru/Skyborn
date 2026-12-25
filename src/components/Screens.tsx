@@ -1,5 +1,6 @@
 import type { Quality } from "../game/game";
 import { cn } from "../utils/cn";
+import { useEffect, useState } from "react";
 
 export function Key({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
   return (
@@ -65,10 +66,19 @@ export function QualityPicker({ value, onChange }: { value: Quality; onChange: (
 }
 
 export function LoadingScreen({ progress, label, leaving }: { progress: number; label: string; leaving: boolean }) {
+  // Fully remove ourselves shortly after the fade starts — a lingering
+  // overlay on slow devices left the loading screen stacked over the title.
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (!leaving) return;
+    const t = setTimeout(() => setGone(true), 550);
+    return () => clearTimeout(t);
+  }, [leaving]);
+  if (gone) return null;
   return (
     <div
       className={cn(
-        "absolute inset-0 z-40 flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_50%_65%,#7a3a1c_0%,#35183a_45%,#0f0b18_100%)] transition-opacity duration-1000",
+        "absolute inset-0 z-40 flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_50%_65%,#7a3a1c_0%,#35183a_45%,#0f0b18_100%)] transition-opacity duration-500",
         leaving && "pointer-events-none opacity-0",
       )}
     >
