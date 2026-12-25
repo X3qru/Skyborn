@@ -184,7 +184,7 @@ export function Hud(props: {
           <IconButton label="Map & Skins (M)" onClick={props.onMap}>🗺️</IconButton>
           <IconButton label="Help (H)" onClick={props.onHelp}>?</IconButton>
           <IconButton label="Photo mode (C)" onClick={props.onPhoto}>◎</IconButton>
-          <IconButton label="Change mount — land or hover still first (G)" onClick={props.onSpecies}>
+          <IconButton label="Change mount (G)" onClick={props.onSpecies}>
             {props.species === "dragon" ? "🐉" : props.species === "owl" ? "🦉" : "🦅"}
           </IconButton>
         </div>

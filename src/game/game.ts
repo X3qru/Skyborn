@@ -717,7 +717,7 @@ export class Game {
         weather: this.weatherKind,
         px: f.pos.x,
         pz: f.pos.z,
-        canSwitch: this.isStationary(),
+        canSwitch: true, // mounts can be swapped anytime, even mid-flight
       });
     }
     this.fade = Math.min(1, this.fade + dt * 2);
@@ -944,16 +944,12 @@ export class Game {
     this.resize();
   }
 
-  /** Switch between mounts. Only allowed while perfectly still (landed or
-   *  hovering without drift) — mid-flight swaps need a moment of calm. */
+  /** Switch between mounts. Allowed anytime, even mid-flight — the flight
+   *  state carries over and the new mount picks up the same wingbeat. */
   setSpecies(sp: Species): boolean {
     if (sp === this.species) return true;
     if (sp === "owl" && !this.owlUnlocked) {
       this.cb.onNotice("🦉 A secret sleeps… whisper its name in the Skins tab (M)");
-      return false;
-    }
-    if (this.started && !this.isStationary()) {
-      this.cb.onNotice("🪶 Land or hover still to change mount");
       return false;
     }
     this.species = sp;

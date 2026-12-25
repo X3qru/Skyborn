@@ -21,7 +21,7 @@ export const CONTROLS: { keys: React.ReactNode; label: string }[] = [
   { keys: (<><Key>A</Key><Key>D</Key><Key>←</Key><Key>→</Key></>), label: "Turn left / right (also Q / E)" },
   { keys: (<><Key>P</Key><Key>Ctrl ×2</Key></>), label: "Take off / land (or Space ×2)" },
   { keys: <Key wide>L Shift</Key>, label: "Sprint · dive while looking down" },
-  { keys: <Key wide>G</Key>, label: "Change mount (must be still): dragon / griffin / owl" },
+  { keys: <Key wide>G</Key>, label: "Change mount anytime: dragon / griffin / owl" },
   { keys: <Key wide>M</Key>, label: "Map · Skins" },
   { keys: <Key wide>Mouse</Key>, label: "Look around" },
 ];
@@ -211,7 +211,7 @@ export function PauseMenu(props: {
               <span>{c.label}</span>
             </li>
           ))}
-          <li className="pt-1 text-xs text-amber-100/50">M map · B sound · H help · C photo mode · Esc pause · G change mount (still)</li>
+          <li className="pt-1 text-xs text-amber-100/50">M map · B sound · H help · C photo mode · Esc pause · G change mount (anytime)</li>
         </ul>
 
         <button
