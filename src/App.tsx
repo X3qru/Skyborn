@@ -406,7 +406,7 @@ export default function App() {
   }, [toast]);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#120d14] font-sans">
+    <div className="relative h-full w-full overflow-hidden bg-[#120d14] font-sans">
       <div ref={hostRef} className="absolute inset-0 cursor-grab active:cursor-grabbing" />
 
       {phase === "playing" && hud && (

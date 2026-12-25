@@ -16,6 +16,9 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^9.2.1",
     "@tailwindcss/vite": "4.1.17",
     "@types/node": "22.19.17",
     "@types/react": "19.2.7",

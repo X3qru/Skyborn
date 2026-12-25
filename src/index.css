@@ -67,3 +67,10 @@ canvas {
     zoom: 0.56;
   }
 }
+
+/* Mobile browser chrome (URL bar) shrinks the visible viewport — size the
+   app to the *dynamic* viewport so no UI hides behind the bar. */
+html, body, #root { height: 100%; }
+#root { height: 100vh; height: 100dvh; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overscroll-behavior: none; }

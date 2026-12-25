@@ -24,6 +24,10 @@ export function mpUrl(): string {
   } catch {
     /* storage unavailable — fall through */
   }
+  // Inside the Android app (Capacitor) the origin is https://localhost —
+  // always use the production relay there, never the dev one.
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (cap?.isNativePlatform?.()) return MP_PROD_URL;
   const h = location.hostname;
   if (h === "localhost" || h === "127.0.0.1") return "ws://localhost:8787/ws";
   return MP_PROD_URL;
@@ -36,6 +40,10 @@ export interface NetEvents {
   onPose(id: string, snap: FlightSnapshot): void;
   onOpen(): void;
   onClose(): void;
+  /** Server changed our name (it was taken) — tell the player their final name. */
+  onRenamed?(name: string): void;
+  /** Another rider's name changed (re-hello with a new final name). */
+  onRename?(id: string, name: string): void;
 }
 
 const NUM_KEYS = [
@@ -189,6 +197,10 @@ export class NetClient {
       for (const p of m.players) this.ev.onJoin(p.id, p.name, cleanSpecies(p.sp));
     } else if (m.t === "join" && m.id) {
       this.ev.onJoin(m.id, m.name ?? "Skyfarer", cleanSpecies(m.sp));
+    } else if (m.t === "renamed" && m.name) {
+      this.ev.onRenamed?.(m.name);
+    } else if (m.t === "rename" && m.id) {
+      this.ev.onRename?.(m.id, m.name ?? "Skyfarer");
     } else if (m.t === "leave" && m.id) {
       this.ev.onLeave(m.id);
     } else if (m.t === "look" && m.id) {

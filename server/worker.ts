@@ -104,11 +104,28 @@ export class Room {
         } while (this.sessions().some((p) => p.s.id === s.id));
       }
       const wasJoined = s.joined;
-      s.name = String(m.name ?? "").trim().slice(0, 24) || "Skyfarer";
+      const wanted = String(m.name ?? "").trim().slice(0, 24) || "Skyfarer";
+      // names are unique in the room — duplicates get a numeric suffix
+      const taken = new Set(
+        this.sessions()
+          .filter((p) => p.ws !== ws && p.s.joined)
+          .map((p) => p.s.name.toLowerCase()),
+      );
+      let finalName = wanted;
+      for (let n = 2; taken.has(finalName.toLowerCase()) && n < 100; n++) {
+        const suf = ` ${n}`;
+        finalName = wanted.slice(0, 24 - suf.length) + suf;
+      }
+      const prevName = s.name;
+      s.name = finalName;
       s.sp = cleanSpecies(m.sp);
       s.sk = String(m.sk ?? "").slice(0, 32);
       s.joined = true;
       ws.serializeAttachment(s);
+      if (wasJoined && finalName !== prevName) {
+        this.broadcast({ t: "rename", id: s.id, name: s.name }, ws);
+      }
+      if (finalName !== wanted) this.send(ws, { t: "renamed", name: s.name });
       if (!wasJoined) {
         const others = this.sessions()
           .filter((p) => p.ws !== ws && p.s.joined)

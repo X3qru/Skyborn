@@ -556,6 +556,7 @@ export class Game {
 
     this.camera.position.copy(this.flight.pos).add(this.tmp.set(-20, 9, -30));
     window.addEventListener("resize", this.resize);
+    window.visualViewport?.addEventListener("resize", this.resize);
     document.addEventListener("pointerlockchange", this.onLock);
     this.resize();
     this.loadStart = performance.now();
@@ -1108,6 +1109,11 @@ export class Game {
       () => ({ species: this.species, skin: this.skinIdOf(this.species) }),
       {
         onOpen: () => this.cb.onNotice("🌐 Multiplayer connected — other riders will appear in your sky"),
+        onRenamed: (name) => {
+          this.netName = name;
+          this.cb.onNotice(`✨ That name was taken — you're flying as "${name}"`);
+        },
+        onRename: (id, name) => this.renameRemote(id, name),
         onClose: () => {
           for (const id of [...this.remotes.keys()]) this.removeRemote(id);
         },
@@ -1163,6 +1169,22 @@ export class Game {
     m.map?.dispose();
     m.dispose();
     this.remotes.delete(id);
+  }
+
+  private renameRemote(id: string, name: string) {
+    const r = this.remotes.get(id);
+    if (!r) return;
+    r.name = name;
+    const old = r.sprite;
+    const sprite = this.makeNameSprite(name);
+    sprite.position.copy(old.position);
+    sprite.visible = old.visible;
+    this.scene.add(sprite);
+    this.scene.remove(old);
+    const m = old.material as THREE.SpriteMaterial;
+    m.map?.dispose();
+    m.dispose();
+    r.sprite = sprite;
   }
 
   private setRemoteSpecies(id: string, species: Species) {
@@ -1330,6 +1352,7 @@ export class Game {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     window.removeEventListener("resize", this.resize);
+    window.visualViewport?.removeEventListener("resize", this.resize);
     document.removeEventListener("pointerlockchange", this.onLock);
     this.input?.dispose();
     this.audio.dispose();
