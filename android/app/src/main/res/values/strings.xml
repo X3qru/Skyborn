@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SkyBorn</string>
+    <string name="title_activity_main">SkyBorn</string>
+    <string name="package_name">com.x3qru.skyborn</string>
+    <string name="custom_url_scheme">com.x3qru.skyborn</string>
+</resources>

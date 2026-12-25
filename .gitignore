@@ -3,3 +3,10 @@ dist/
 .git/
 server/node_modules/
 server/.wrangler/
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-android/build/
+android/capacitor-cordova-android-plugins/build/
+android/app/src/main/assets/public/
+android/local.properties
