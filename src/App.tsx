@@ -174,6 +174,7 @@ export default function App() {
     game.dragonSkin = dragonSkinRef.current;
     game.owlSkin = owlSkinRef.current;
     gameRef.current = game;
+    game.setNetName(loadUsername());
     setOwlUnlocked(game.isOwlUnlocked());
     game
       .init()
@@ -278,6 +279,7 @@ export default function App() {
       .join("")
       .slice(0, 20);
     setUsername(clean);
+    gameRef.current?.setNetName(clean);
     try {
       localStorage.setItem("skyborne_username_v1", clean);
     } catch {
@@ -508,6 +510,7 @@ export default function App() {
           onEditHud={enterEditHud}
           username={displayName}
           touch={isTouch}
+          players={stats?.players ?? 0}
         />
       )}
 

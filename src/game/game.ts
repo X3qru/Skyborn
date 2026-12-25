@@ -4,8 +4,9 @@ import { createSky, installAtmosphere } from "./atmosphere";
 import { AudioEngine } from "./audio";
 import { createCloudMaterial, WeatherMap } from "./clouds";
 import { Dragon, type Species } from "./dragon";
+import { NetClient, lerpSnapshot, mpUrl } from "./net";
 import { getDragonSkin, type DragonSkinId } from "./dragonSkins";
-import { ChaseCamera, Flight } from "./flight";
+import { ChaseCamera, Flight, type FlightSnapshot } from "./flight";
 import { getGriffinSkin, type GriffinSkin, type GriffinSkinId } from "./griffinSkins";
 import { getOwlSkin, type OwlSkinId } from "./owlSkins";
 import { Input, type Controls } from "./input";
@@ -165,6 +166,18 @@ const QUALITY = {
   },
 } as const;
 
+/** A remote rider rendered from network snapshots (shadow flight + mount). */
+interface RemoteRider {
+  id: string;
+  name: string;
+  species: Species;
+  dragon: Dragon;
+  shadow: Flight;
+  snaps: { t: number; s: FlightSnapshot }[];
+  sprite: THREE.Sprite;
+  lastSeen: number;
+}
+
 export interface HudStats {
   speed: number;
   altitude: number;
@@ -181,6 +194,8 @@ export interface HudStats {
   canSwitch: boolean;
   /** 0..1 proximity to the world border. */
   edge: number;
+  /** Riders online including you (0 = multiplayer off). */
+  players: number;
 }
 
 export interface GameCallbacks {
@@ -312,6 +327,10 @@ export class Game {
   private fps = 60;
   private statsT = 0;
   private borderTex: THREE.Texture | null = null;
+  private mountTex: ConstructorParameters<typeof Dragon>[0] | null = null;
+  private net: NetClient | null = null;
+  private netName = "Skyfarer";
+  private remotes = new Map<string, RemoteRider>();
   private region = -1;
   private dayT = 0.14;
   private day: DayState = dayState(this.dayT);
@@ -454,6 +473,7 @@ export class Game {
       griffinWingNormal: griffinWingNormalTexture(),
       griffinFeather: initialGTex.feather,
     };
+    this.mountTex = tex;
     this.dragon = new Dragon(tex, "dragon");
     this.griffin = new Dragon(tex, "griffin");
     this.owl = new Dragon(tex, "owl");
@@ -656,6 +676,8 @@ export class Game {
     d.position.copy(f.pos);
     d.rotation.set(-f.bodyPitch, f.yaw, f.roll);
     this.active.update({ time: t, dt, flight: f });
+    this.updateRemotes(dt);
+    this.net?.tick(dt, f.captureRemote());
     if (this.switchT < 1) {
       this.switchT = Math.min(1, this.switchT + dt / 0.5);
       const k = this.switchT;
@@ -796,6 +818,7 @@ export class Game {
         pz: f.pos.z,
         canSwitch: true, // mounts can be swapped anytime, even mid-flight
         edge: f.edge,
+        players: this.net?.connected ? this.remotes.size + 1 : 0,
       });
     }
     this.fade = Math.min(1, this.fade + dt * 2);
@@ -970,6 +993,7 @@ export class Game {
     this.input.capture();
     this.audio.start();
     (document.activeElement as HTMLElement | null)?.blur();
+    this.startNet();
   }
 
   setPaused(p: boolean) {
@@ -1051,6 +1075,7 @@ export class Game {
     this.switchT = 0;
     this.sparks.burst(this.flight.pos, 42, 0.85);
     this.cb.onSpecies(sp);
+    this.net?.sendLook(sp, this.skinIdOf(sp));
     return true;
   }
 
@@ -1061,9 +1086,158 @@ export class Game {
     return this.setSpecies(order[(idx + 1) % order.length]);
   }
 
+  private skinIdOf(sp: Species): string {
+    if (sp === "griffin") return this.griffinSkin;
+    if (sp === "owl") return this.owlSkin;
+    return this.dragonSkin;
+  }
+
+  /** Set the name other riders see (mirrors the title-screen username box). */
+  setNetName(name: string) {
+    this.netName = name.trim().slice(0, 20) || "Skyfarer";
+    this.net?.setName();
+  }
+
+  private startNet() {
+    if (this.net) return;
+    const url = mpUrl();
+    if (!url) return;
+    this.net = new NetClient(
+      url,
+      () => this.netName,
+      () => ({ species: this.species, skin: this.skinIdOf(this.species) }),
+      {
+        onOpen: () => this.cb.onNotice("🌐 Multiplayer connected — other riders will appear in your sky"),
+        onClose: () => {
+          for (const id of [...this.remotes.keys()]) this.removeRemote(id);
+        },
+        onJoin: (id, name, sp) => {
+          this.addRemote(id, name, sp);
+          this.cb.onNotice(`🌐 ${name} joined the sky`);
+        },
+        onLeave: (id) => {
+          const r = this.remotes.get(id);
+          if (r) this.cb.onNotice(`🌐 ${r.name} left the sky`);
+          this.removeRemote(id);
+        },
+        onLook: (id, sp) => this.setRemoteSpecies(id, sp),
+        onPose: (id, snap) => {
+          const r = this.remotes.get(id);
+          if (!r) return;
+          const now = performance.now();
+          r.snaps.push({ t: now, s: snap });
+          if (r.snaps.length > 10) r.snaps.splice(0, r.snaps.length - 10);
+          r.lastSeen = now;
+        },
+      },
+    );
+    this.net.connect();
+  }
+
+  private addRemote(id: string, name: string, species: Species) {
+    if (this.remotes.has(id) || !this.mountTex) return;
+    const dragon = new Dragon(this.mountTex, species);
+    const shadow = new Flight();
+    const sprite = this.makeNameSprite(name);
+    this.scene.add(dragon.group);
+    this.scene.add(sprite);
+    this.remotes.set(id, {
+      id,
+      name,
+      species,
+      dragon,
+      shadow,
+      snaps: [],
+      sprite,
+      lastSeen: performance.now(),
+    });
+  }
+
+  private removeRemote(id: string) {
+    const r = this.remotes.get(id);
+    if (!r) return;
+    this.scene.remove(r.dragon.group);
+    this.disposeMount(r.dragon.group);
+    this.scene.remove(r.sprite);
+    const m = r.sprite.material as THREE.SpriteMaterial;
+    m.map?.dispose();
+    m.dispose();
+    this.remotes.delete(id);
+  }
+
+  private setRemoteSpecies(id: string, species: Species) {
+    const r = this.remotes.get(id);
+    if (!r || r.species === species || !this.mountTex) return;
+    this.scene.remove(r.dragon.group);
+    this.disposeMount(r.dragon.group);
+    r.dragon = new Dragon(this.mountTex, species);
+    r.species = species;
+    this.scene.add(r.dragon.group);
+  }
+
+  private makeNameSprite(name: string): THREE.Sprite {
+    const cv = document.createElement("canvas");
+    cv.width = 512;
+    cv.height = 128;
+    const g = cv.getContext("2d")!;
+    g.font = "600 56px Cinzel, Georgia, serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.shadowColor = "rgba(0,0,0,0.9)";
+    g.shadowBlur = 12;
+    g.fillStyle = "#fff6da";
+    g.fillText(name.slice(0, 20), 256, 68);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.anisotropy = 4;
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    spr.scale.set(17, 4.25, 1);
+    return spr;
+  }
+
+  private disposeMount(root: THREE.Object3D) {
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) for (const m of mat) m.dispose();
+      else mat?.dispose();
+    });
+  }
+
+  private updateRemotes(dt: number) {
+    if (this.remotes.size === 0) return;
+    const now = performance.now();
+    const renderT = now - 150;
+    for (const r of this.remotes.values()) {
+      while (r.snaps.length > 2 && r.snaps[1].t <= renderT) r.snaps.shift();
+      const last = r.snaps[r.snaps.length - 1];
+      if (!last || now - r.lastSeen >= 4000) {
+        r.dragon.group.visible = false;
+        r.sprite.visible = false;
+        continue;
+      }
+      let s = last.s;
+      if (r.snaps.length > 1) {
+        const a = r.snaps[r.snaps.length - 2];
+        if (renderT <= a.t) s = a.s;
+        else if (renderT < last.t && last.t > a.t) s = lerpSnapshot(a.s, last.s, (renderT - a.t) / (last.t - a.t));
+      }
+      r.shadow.applyRemote(s);
+      const grp = r.dragon.group;
+      grp.position.copy(r.shadow.pos);
+      grp.rotation.set(-r.shadow.bodyPitch, r.shadow.yaw, r.shadow.roll);
+      r.dragon.update({ time: this.time, dt, flight: r.shadow });
+      r.sprite.position.set(r.shadow.pos.x, r.shadow.pos.y + 11, r.shadow.pos.z);
+      const dist = this.camera.position.distanceTo(r.shadow.pos);
+      grp.visible = dist < 1600;
+      r.sprite.visible = dist < 700;
+    }
+  }
+
   /** Apply a Griffin skin (cached textures -> instant swap with zero hitch). */
   setGriffinSkin(id: GriffinSkinId) {
     this.griffinSkin = id;
+    if (this.species === "griffin") this.net?.sendLook("griffin", id);
     if (!this.griffin || this.species !== "griffin") {
       this.cb.onGriffinSkin(id);
       return;
@@ -1086,6 +1260,7 @@ export class Game {
   /** Apply a Dragon skin (cached textures -> instant swap with zero hitch). */
   setDragonSkin(id: DragonSkinId) {
     this.dragonSkin = id;
+    if (this.species === "dragon") this.net?.sendLook("dragon", id);
     if (!this.dragon) return;
     const skin = getDragonSkin(id);
     let entry = this.dragonTexCache.get(id);
@@ -1104,6 +1279,7 @@ export class Game {
   /** Apply an Owl Griffin plumage; the owl shares the griffin body plan. */
   setOwlSkin(id: OwlSkinId) {
     this.owlSkin = id;
+    if (this.species === "owl") this.net?.sendLook("owl", id);
     if (!this.owl || this.species !== "owl") return;
     const skin = getOwlSkin(id) as unknown as GriffinSkin;
     let entry = this.owlTexCache.get(id);
@@ -1157,6 +1333,8 @@ export class Game {
     document.removeEventListener("pointerlockchange", this.onLock);
     this.input?.dispose();
     this.audio.dispose();
+    this.net?.close();
+    for (const id of [...this.remotes.keys()]) this.removeRemote(id);
     this.streamer?.destroy();
     this.post?.dispose();
     this.water?.dispose();

@@ -29,6 +29,17 @@ const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export type FlightState = "air" | "takeoff" | "landing" | "ground" | "swim";
 
+/** Full animation-relevant flight state, for network snapshots of remote riders. */
+export interface FlightSnapshot {
+  x: number; y: number; z: number; vy: number;
+  yaw: number; pathYaw: number; pathPitch: number; speed: number;
+  state: FlightState;
+  steer: number; dive: number; effort: number; gear: number; flare: number;
+  crouch: number; swim: number; climbing: number; groundClearance: number;
+  launchIn: number; feetDown: boolean; groundPitch: number; groundRoll: number;
+  yawRate: number; roll: number; rollRate: number; bodyPitch: number; accel: number; diveK: number;
+}
+
 /** Height of the body centre above the ground when standing. */
 export const STAND = 2.95;
 /** Height of the body centre above water level when floating/swimming like a duck. */
@@ -185,6 +196,56 @@ export class Flight {
     }
     this.bodyPitchS.x = 0.14;
     this.bodyPitchS.v = 0;
+  }
+
+  /** Capture everything the dragon animation reads (for multiplayer remotes). */
+  captureRemote(): FlightSnapshot {
+    return {
+      x: this.pos.x, y: this.pos.y, z: this.pos.z, vy: this.vel.y,
+      yaw: this.yaw, pathYaw: this.pathYaw, pathPitch: this.pathPitch, speed: this.speed,
+      state: this.state,
+      steer: this.steer, dive: this.dive, effort: this.effort, gear: this.gear, flare: this.flare,
+      crouch: this.crouch, swim: this.swim, climbing: this.climbing,
+      groundClearance: this.groundClearance, launchIn: this.launchIn,
+      feetDown: this.feetDown, groundPitch: this.groundPitch, groundRoll: this.groundRoll,
+      yawRate: this.yawRateS.x, roll: this.rollS.x, rollRate: this.rollS.v,
+      bodyPitch: this.bodyPitchS.x, accel: this.accelS.x, diveK: this.diveS.x,
+    };
+  }
+
+  /** Pose this (shadow) flight exactly from a network snapshot — no physics step. */
+  applyRemote(s: FlightSnapshot) {
+    this.pos.set(s.x, s.y, s.z);
+    const cp = Math.cos(s.pathPitch) * s.speed;
+    this.vel.set(Math.sin(s.pathYaw) * cp, s.vy, Math.cos(s.pathYaw) * cp);
+    this.yaw = s.yaw;
+    this.pathYaw = s.pathYaw;
+    this.pathPitch = s.pathPitch;
+    this.speed = s.speed;
+    this.state = s.state;
+    this.steer = s.steer;
+    this.dive = s.dive;
+    this.effort = s.effort;
+    this.gear = s.gear;
+    this.flare = s.flare;
+    this.crouch = s.crouch;
+    this.swim = s.swim;
+    this.climbing = s.climbing;
+    this.groundClearance = s.groundClearance;
+    this.launchIn = s.launchIn;
+    this.feetDown = s.feetDown;
+    this.groundPitch = s.groundPitch;
+    this.groundRoll = s.groundRoll;
+    this.yawRateS.x = s.yawRate;
+    this.yawRateS.v = 0;
+    this.rollS.x = s.roll;
+    this.rollS.v = s.rollRate;
+    this.bodyPitchS.x = s.bodyPitch;
+    this.bodyPitchS.v = 0;
+    this.accelS.x = s.accel;
+    this.accelS.v = 0;
+    this.diveS.x = s.diveK;
+    this.diveS.v = 0;
   }
 
   /** P: take off / land (on solid ground OR float down onto water). */

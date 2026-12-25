@@ -179,6 +179,7 @@ export function PauseMenu(props: {
   onEditHud(): void;
   username: string;
   touch: boolean;
+  players: number;
 }) {
   const toggle = (label: string, sub: string | null, on: boolean, fn: () => void) => (
     <button onClick={fn} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm text-amber-50/90 transition hover:bg-white/5">
@@ -216,6 +217,11 @@ export function PauseMenu(props: {
         <div className="mt-4 rounded-xl border border-amber-100/15 bg-black/25 px-3 py-2.5 text-center text-[12px] text-amber-100/75">
           🗺️ The full map and all your <b>Skins</b> live here — press <b>M</b>. No quests, no locks: the whole island is open to explore — only the shimmering wind-wall at the realm's edge gently turns you back.
         </div>
+        {props.players > 0 && (
+          <div className="mt-2 rounded-xl border border-sky-200/20 bg-sky-400/10 px-3 py-2 text-center text-[12px] text-sky-100/85">
+            🌐 Multiplayer — {props.players === 1 ? "you're riding solo right now" : `${props.players} riders share the sky`}
+          </div>
+        )}
         <ul className="mt-4 space-y-1 border-t border-amber-100/10 pt-3">
           {props.touch ? (
             <>

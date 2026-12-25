@@ -14,6 +14,11 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     allowedHosts: true,
+    watch: {
+      // the multiplayer relay (wrangler) lives in server/ — its local state
+      // churns constantly and must never trigger a page reload
+      ignored: ["**/server/**"],
+    },
   },
   preview: {
     host: "0.0.0.0",
