@@ -53,9 +53,32 @@ import { createVegetation } from "./vegetation";
 import { Water } from "./water";
 import { biomesAt, CLOUD_BASE, CLOUD_TOP, dominantBiome, heightAt, newBiomes, ravineDepthAt, SUN_DIR, type Biomes } from "./world";
 
-export type Quality = "very_low" | "low" | "medium" | "high";
+export type Quality = "potato" | "very_low" | "low" | "medium" | "high";
 
 const QUALITY = {
+  // 🥔 Potato: for ancient laptops, school Chromebooks and toasters. Half-res
+  // rendering, no shadows/reflections/bloom, short view distance, coarse tiles.
+  potato: {
+    dpr: 0.5,
+    maxPixels: 0.45e6,
+    samples: 0,
+    shadows: false,
+    shadow: 256,
+    shadowEvery: 8,
+    reflect: 0,
+    reflectEvery: 8,
+    bloom: false,
+    fastComp: true,
+    cloudScale: 0.12,
+    steps: 8,
+    lightSteps: 1,
+    grow: 0.22,
+    view: 2000,
+    split: 0.55,
+    grass: 0,
+    leaves: 0.12,
+    painterly: false,
+  },
   very_low: {
     dpr: 0.65,
     maxPixels: 0.92e6,

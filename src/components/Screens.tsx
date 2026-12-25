@@ -27,6 +27,7 @@ export const CONTROLS: { keys: React.ReactNode; label: string }[] = [
 ];
 
 const QUALITY_LABELS: { id: Quality; label: string }[] = [
+  { id: "potato", label: "🥔 Potato" },
   { id: "very_low", label: "Very Low" },
   { id: "low", label: "Low" },
   { id: "medium", label: "Medium" },

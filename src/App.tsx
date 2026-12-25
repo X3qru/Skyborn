@@ -72,10 +72,11 @@ const isTouch = window.matchMedia?.("(pointer: coarse)").matches ?? false;
 
 function defaultQuality(): Quality {
   const q = params.get("q");
-  if (q === "very_low" || q === "verylow" || q === "potato") return "very_low";
+  if (q === "potato") return "potato";
+  if (q === "very_low" || q === "verylow") return "very_low";
   if (q === "low" || q === "medium" || q === "high") return q;
   const cores = navigator.hardwareConcurrency ?? 4;
-  if (cores <= 2) return "very_low";
+  if (cores <= 2) return "potato";
   if (isTouch) return "low";
   return cores >= 8 ? "high" : "medium";
 }
