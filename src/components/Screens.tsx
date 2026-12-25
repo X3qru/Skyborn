@@ -26,6 +26,14 @@ export const CONTROLS: { keys: React.ReactNode; label: string }[] = [
   { keys: <Key wide>Mouse</Key>, label: "Look around" },
 ];
 
+export const TOUCH_HINTS = [
+  "🕹️ Left pad — steer, climb & dive",
+  "🚀 Hold FLY to fly · Dive button to sprint down",
+  "👆 Drag the sky to look around · pinch to zoom",
+  "🦅 Bird button (top right) — switch mount anytime",
+  "🛬 Land button — double-tap FLY to take off again",
+];
+
 const QUALITY_LABELS: { id: Quality; label: string }[] = [
   { id: "potato", label: "🥔 Potato" },
   { id: "very_low", label: "Very Low" },
@@ -89,7 +97,7 @@ function Seal() {
   );
 }
 
-export function TitleScreen(props: { onStart: () => void; quality: Quality; onQuality: (q: Quality) => void; leaving: boolean; username: string; onUsername: (v: string) => void }) {
+export function TitleScreen(props: { onStart: () => void; quality: Quality; onQuality: (q: Quality) => void; leaving: boolean; username: string; onUsername: (v: string) => void; touch: boolean }) {
   return (
     <div
       className={cn(
@@ -108,15 +116,25 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
           Ride across a vast island of six wild biomes — golden valleys, emerald jungles, mossy gorges, crimson dunes, frozen tundra and peaks that
           pierce a sea of cloud. Every biome is open and every plumage is yours — and one secret mount still sleeps, waiting for a whispered word.
         </p>
-        <ul className="mt-5 space-y-1.5">
-          {CONTROLS.map((c) => (
-            <li key={c.label} className="flex items-center gap-3 text-sm text-amber-50/85">
-              <span className="flex w-36 shrink-0 gap-1">{c.keys}</span>
-              <span>{c.label}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3 text-xs text-amber-100/55">Release every key and your dragon settles into a steady hover.</p>
+        {props.touch ? (
+          <ul className="mt-5 space-y-1.5 text-sm text-amber-50/85">
+            {TOUCH_HINTS.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="mt-5 space-y-1.5">
+            {CONTROLS.map((c) => (
+              <li key={c.label} className="flex items-center gap-3 text-sm text-amber-50/85">
+                <span className="flex w-36 shrink-0 gap-1">{c.keys}</span>
+                <span>{c.label}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-3 text-xs text-amber-100/55">
+          {props.touch ? "Release the pads and your dragon settles into a steady hover." : "Release every key and your dragon settles into a steady hover."}
+        </p>
         <div className="mt-5">
           <label htmlFor="skyborn-username" className="font-display text-[11px] font-bold tracking-[0.25em] text-amber-100/70">
             YOUR NAME
@@ -129,7 +147,7 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
             maxLength={20}
             placeholder="Skyfarer"
             autoComplete="off"
-            className="mt-1.5 w-64 rounded-full bg-white/10 px-4 py-2 text-sm text-amber-50 outline-none ring-1 ring-amber-100/30 placeholder:text-amber-100/40 focus:ring-amber-200/80"
+            className="mt-1.5 w-64 rounded-full bg-white/10 px-4 py-2 text-base text-amber-50 outline-none ring-1 ring-amber-100/30 placeholder:text-amber-100/40 focus:ring-amber-200/80"
           />
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-5">
@@ -141,7 +159,7 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
           </button>
           <QualityPicker value={props.quality} onChange={props.onQuality} />
         </div>
-        <p className="mt-3 text-[11px] uppercase tracking-[0.2em] text-amber-100/40">or press Enter · sound on for the full journey</p>
+        <p className="mt-3 text-[11px] uppercase tracking-[0.2em] text-amber-100/40">{props.touch ? "sound on for the full journey" : "or press Enter · sound on for the full journey"}</p>
       </div>
     </div>
   );
@@ -160,6 +178,7 @@ export function PauseMenu(props: {
   editHud: boolean;
   onEditHud(): void;
   username: string;
+  touch: boolean;
 }) {
   const toggle = (label: string, sub: string | null, on: boolean, fn: () => void) => (
     <button onClick={fn} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm text-amber-50/90 transition hover:bg-white/5">
@@ -198,21 +217,32 @@ export function PauseMenu(props: {
           🗺️ The full map and all your <b>Skins</b> live here — press <b>M</b>. No quests, no borders: the whole island is open to explore.
         </div>
         <ul className="mt-4 space-y-1 border-t border-amber-100/10 pt-3">
-          {props.mouseControls && (
-            <li className="flex items-center gap-3 pb-1 text-xs text-amber-200">
-              <span className="flex w-36 shrink-0 gap-1">
-                <Key wide>Mouse</Key>
-              </span>
-              <span>Steer up, down, left &amp; right</span>
-            </li>
+          {props.touch ? (
+            <>
+              {TOUCH_HINTS.map((h) => (
+                <li key={h} className="text-xs text-amber-50/70">{h}</li>
+              ))}
+              <li className="pt-1 text-xs text-amber-100/50">Top-right buttons: pause · sound · map &amp; skins · photo · mount</li>
+            </>
+          ) : (
+            <>
+              {props.mouseControls && (
+                <li className="flex items-center gap-3 pb-1 text-xs text-amber-200">
+                  <span className="flex w-36 shrink-0 gap-1">
+                    <Key wide>Mouse</Key>
+                  </span>
+                  <span>Steer up, down, left &amp; right</span>
+                </li>
+              )}
+              {CONTROLS.map((c) => (
+                <li key={c.label} className="flex items-center gap-3 text-xs text-amber-50/70">
+                  <span className="flex w-36 shrink-0 gap-1">{c.keys}</span>
+                  <span>{c.label}</span>
+                </li>
+              ))}
+              <li className="pt-1 text-xs text-amber-100/50">M map · B sound · H help · C photo mode · Esc pause · G change mount (anytime)</li>
+            </>
           )}
-          {CONTROLS.map((c) => (
-            <li key={c.label} className="flex items-center gap-3 text-xs text-amber-50/70">
-              <span className="flex w-36 shrink-0 gap-1">{c.keys}</span>
-              <span>{c.label}</span>
-            </li>
-          ))}
-          <li className="pt-1 text-xs text-amber-100/50">M map · B sound · H help · C photo mode · Esc pause · G change mount (anytime)</li>
         </ul>
 
         <button

@@ -77,7 +77,7 @@ function defaultQuality(): Quality {
   if (q === "low" || q === "medium" || q === "high") return q;
   const cores = navigator.hardwareConcurrency ?? 4;
   if (cores <= 2) return "potato";
-  if (isTouch) return "low";
+  if (isTouch) return cores <= 4 ? "potato" : "low";
   return cores >= 8 ? "high" : "medium";
 }
 
@@ -485,6 +485,13 @@ export default function App() {
           onLand={() => gameRef.current?.input?.queueLanding()}
         />
       )}
+      {phase === "playing" && isTouch && (
+        <div className="pointer-events-none absolute left-1/2 top-[40%] z-30 hidden -translate-x-1/2 -translate-y-1/2 [@media(orientation:portrait)]:block">
+          <div className="rounded-full border border-amber-100/25 bg-black/55 px-4 py-2 text-center text-xs font-semibold tracking-wide text-amber-100/90 backdrop-blur">
+            🔄 Rotate your phone for a bigger sky
+          </div>
+        </div>
+      )}
 
       {paused && (
         <PauseMenu
@@ -500,10 +507,11 @@ export default function App() {
           editHud={editHud}
           onEditHud={enterEditHud}
           username={displayName}
+          touch={isTouch}
         />
       )}
 
-      {phase !== "loading" && <TitleScreen onStart={start} quality={quality} onQuality={changeQuality} leaving={phase === "playing"} username={username} onUsername={changeUsername} />}
+      {phase !== "loading" && <TitleScreen onStart={start} quality={quality} onQuality={changeQuality} leaving={phase === "playing"} username={username} onUsername={changeUsername} touch={isTouch} />}
       <LoadingScreen progress={progress.p} label={progress.label} leaving={phase !== "loading"} />
 
       {error && (

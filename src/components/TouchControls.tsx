@@ -27,7 +27,11 @@ export function TouchControls({ onKey, onLand }: { onKey: (k: VirtualKey, down: 
         className,
       )}
       onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          /* synthetic pointer — the press still counts */
+        }
         press(k, true);
       }}
       onPointerUp={() => press(k, false)}
@@ -39,24 +43,31 @@ export function TouchControls({ onKey, onLand }: { onKey: (k: VirtualKey, down: 
     </button>
   );
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between p-4">
-      <div className="grid grid-cols-3 gap-1.5">
+    <div
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between p-4"
+      style={{
+        paddingBottom: "calc(1rem + env(safe-area-inset-bottom))",
+        paddingLeft: "calc(1rem + env(safe-area-inset-left))",
+        paddingRight: "calc(1rem + env(safe-area-inset-right))",
+      }}
+    >
+      <div className="grid grid-cols-3 gap-1 sm:gap-1.5">
         <span />
-        {btn("up", "▲", "h-14 w-14")}
+        {btn("up", "▲", "h-12 w-12 sm:h-14 sm:w-14")}
         <span />
-        {btn("left", "◀", "h-14 w-14")}
-        {btn("down", "▼", "h-14 w-14")}
-        {btn("right", "▶", "h-14 w-14")}
+        {btn("left", "◀", "h-12 w-12 sm:h-14 sm:w-14")}
+        {btn("down", "▼", "h-12 w-12 sm:h-14 sm:w-14")}
+        {btn("right", "▶", "h-12 w-12 sm:h-14 sm:w-14")}
       </div>
-      <div className="flex items-end gap-3">
+      <div className="flex items-end gap-2 sm:gap-3">
         <button
-          className="pointer-events-auto h-14 w-14 touch-none select-none rounded-full border border-amber-100/30 bg-black/35 text-[11px] font-semibold text-amber-50 backdrop-blur active:bg-amber-300/40"
+          className="pointer-events-auto h-12 w-12 sm:h-14 sm:w-14 touch-none select-none rounded-full border border-amber-100/30 bg-black/35 text-[11px] font-semibold text-amber-50 backdrop-blur active:bg-amber-300/40"
           onPointerDown={onLand}
         >
           Land
         </button>
-        {btn("sprint", "Dive", "h-16 w-16 text-xs")}
-        {btn("forward", "FLY", "h-24 w-24 text-sm tracking-widest")}
+        {btn("sprint", "Dive", "h-14 w-14 text-xs sm:h-16 sm:w-16")}
+        {btn("forward", "FLY", "h-20 w-20 text-sm tracking-widest sm:h-24 sm:w-24")}
       </div>
     </div>
   );

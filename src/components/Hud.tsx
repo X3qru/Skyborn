@@ -155,7 +155,15 @@ export function Hud(props: {
   };
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 select-none text-amber-50">
+    <div
+      className="pointer-events-none absolute inset-0 z-10 select-none text-amber-50"
+      style={{
+        paddingTop: "env(safe-area-inset-top)",
+        paddingRight: "env(safe-area-inset-right)",
+        paddingBottom: "env(safe-area-inset-bottom)",
+        paddingLeft: "env(safe-area-inset-left)",
+      }}
+    >
       {/* region */}
       <Slot id="region" {...slotProps} origin="top left" style={{ left: 12, top: 12 }} selected={selected === "region"}>
         <div className={cn(panel, "w-[190px] max-w-[46vw] px-4 py-3 sm:w-[220px]")}>
@@ -173,12 +181,12 @@ export function Hud(props: {
 
       {/* compass */}
       <Slot id="compass" {...slotProps} origin="top center" style={{ left: "50%", top: 10 }} extraTransform="-50%" selected={selected === "compass"}>
-        <Compass stats={s} />
+        <div className="hidden origin-top scale-[0.8] min-[540px]:block min-[1024px]:scale-100"><Compass stats={s} /></div>
       </Slot>
 
       {/* icon buttons */}
       <Slot id="buttons" {...slotProps} origin="top right" style={{ right: 12, top: 12 }} selected={selected === "buttons"}>
-        <div className="pointer-events-auto flex gap-1.5">
+        <div className={cn("pointer-events-auto flex max-w-[60vw] flex-wrap justify-end gap-1.5 sm:max-w-none sm:flex-nowrap", props.touch && "[&>button]:h-11 [&>button]:w-11 [&>button]:text-base")}>
           <IconButton label="Settings / Pause (Esc)" onClick={props.onPause}>❚❚</IconButton>
           <IconButton label="Sound (B)" onClick={props.onMute}>{props.muted ? "🔇" : "♪"}</IconButton>
           <IconButton label="Map & Skins (M)" onClick={props.onMap}>🗺️</IconButton>

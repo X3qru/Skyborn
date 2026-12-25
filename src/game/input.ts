@@ -83,6 +83,9 @@ export class Input {
   private idle = 0;
   private lookX = 0;
   private lookY = 0;
+  /** Live touch/pen pointers on the canvas, for drag-to-look and pinch zoom. */
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
   private landQueued = false;
   private spaceAt = -1;
   private takeoffQueued = false;
@@ -121,6 +124,8 @@ export class Input {
   private clearAll() {
     this.held.clear();
     this.virtual.clear();
+    this.pointers.clear();
+    this.pinchDist = 0;
   }
 
   private onBlur = () => this.clearAll();
@@ -129,19 +134,52 @@ export class Input {
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    if (e.pointerType === "mouse") this.capture();
+    if (e.pointerType === "mouse") {
+      this.capture();
+      return;
+    }
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+    }
   };
   private onPointerMove = (e: PointerEvent) => {
     if (!this.enabled) return;
+    if (e.pointerType !== "mouse") {
+      // Touch/pen drag orbits the camera (same handedness as mouse-look:
+      // drag right = look right). Two fingers pinch to zoom.
+      const pt = this.pointers.get(e.pointerId);
+      if (!pt) return;
+      const dx = e.clientX - pt.x;
+      const dy = e.clientY - pt.y;
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      this.idle = 0;
+      if (this.pointers.size === 1) {
+        this.lookX -= dx * 0.0042;
+        this.lookY -= dy * 0.0038;
+      } else if (this.pointers.size === 2 && this.pinchDist > 0) {
+        const [a, b] = [...this.pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist > 0) this.zoom = Math.max(0.6, Math.min(1.9, this.zoom * (this.pinchDist / dist)));
+        this.pinchDist = dist;
+      }
+      return;
+    }
     // while the lock is engaging some browsers report one huge jump
     const lim = (v: number) => Math.max(-120, Math.min(120, v));
     this.lookX -= lim(e.movementX) * 0.0014;
     this.lookY -= lim(e.movementY) * 0.0012;
     this.idle = 0;
   };
-  private onPointerUp = () => {
-    // Released touches always clear the on-screen movement pads so a virtual
-    // direction can never stay stuck (which would block turning the other way).
+  private onPointerUp = (e: PointerEvent) => {
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.pinchDist = 0;
+    // Touch pads release themselves (per-button up/cancel/lost-capture), so a
+    // lifted look-drag finger must not cancel a still-held FLY pad. Mouse
+    // release still clears pads as a stuck-key safety net.
+    if (e.pointerType !== "mouse") return;
     for (const k of [...this.virtual.keys()]) this.virtual.delete(k);
   };
 
