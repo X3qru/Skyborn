@@ -228,6 +228,16 @@ export function Hud(props: {
             <span>Altitude</span>
             <span className="font-semibold tabular-nums text-amber-50">{s ? Math.round(s.altitude) : 0} m</span>
           </div>
+          {s && s.edge > 0.03 && (
+            <div
+              className={cn(
+                "mt-2 rounded-lg border border-red-300/30 bg-red-400/10 px-2 py-1 text-center text-[11px] font-semibold text-red-100",
+                s.edge > 0.55 && "animate-pulse",
+              )}
+            >
+              🌪️ Realm's edge — the wind turns you back
+            </div>
+          )}
         </div>
       </Slot>
 

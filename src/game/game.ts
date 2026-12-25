@@ -51,7 +51,7 @@ import {
 import { loadOwlUnlocked, saveOwlUnlocked, OWL_PASSWORD } from "./owlUnlock";
 import { createVegetation } from "./vegetation";
 import { Water } from "./water";
-import { biomesAt, CLOUD_BASE, CLOUD_TOP, dominantBiome, heightAt, newBiomes, ravineDepthAt, SUN_DIR, type Biomes } from "./world";
+import { biomesAt, CLOUD_BASE, CLOUD_TOP, dominantBiome, heightAt, newBiomes, ravineDepthAt, SUN_DIR, WORLD_RADIUS, type Biomes } from "./world";
 
 export type Quality = "potato" | "very_low" | "low" | "medium" | "high";
 
@@ -179,6 +179,8 @@ export interface HudStats {
   px: number;
   pz: number;
   canSwitch: boolean;
+  /** 0..1 proximity to the world border. */
+  edge: number;
 }
 
 export interface GameCallbacks {
@@ -210,6 +212,38 @@ const MIST_HAZE = new THREE.Color("#ecd3a8");
 const CLOUD_SUN_DAY = new THREE.Color("#ffd9a8").multiplyScalar(1.25);
 const CLOUD_SUN_NIGHT = new THREE.Color("#1a2742");
 const RAIN_HAZE = new THREE.Color("#8fa5b8");
+/** Soft vertical gradient with drifting wind streaks for the world-border wall. */
+function makeBorderTexture(): THREE.Texture {
+  const cv = document.createElement("canvas");
+  cv.width = 256;
+  cv.height = 256;
+  const g = cv.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 256, 0, 0);
+  grad.addColorStop(0, "rgba(165,228,255,0)");
+  grad.addColorStop(0.1, "rgba(175,232,255,0.6)");
+  grad.addColorStop(0.42, "rgba(195,242,255,0.36)");
+  grad.addColorStop(0.78, "rgba(205,248,255,0.13)");
+  grad.addColorStop(1, "rgba(215,250,255,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * 256;
+    const w = 1 + Math.random() * 3;
+    const h = 50 + Math.random() * 180;
+    const y = Math.random() * 150;
+    g.fillStyle = `rgba(255,255,255,${0.04 + Math.random() * 0.15})`;
+    g.fillRect(x, 256 - y - h, w, h);
+  }
+  for (let i = 0; i < 170; i++) {
+    g.fillStyle = `rgba(255,255,255,${0.12 + Math.random() * 0.4})`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 1.5, 1.5);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.repeat.set(72, 1);
+  return tex;
+}
+
 const CLOUD_TOP_DAY = new THREE.Color("#c9d8f2").multiplyScalar(0.78);
 const CLOUD_TOP_NIGHT = new THREE.Color("#101a30");
 const CLOUD_BOT_DAY = new THREE.Color("#9d93a8").multiplyScalar(0.62);
@@ -277,6 +311,7 @@ export class Game {
   private perfFrames = 0;
   private fps = 60;
   private statsT = 0;
+  private borderTex: THREE.Texture | null = null;
   private region = -1;
   private dayT = 0.14;
   private day: DayState = dayState(this.dayT);
@@ -464,6 +499,24 @@ export class Game {
     this.stars = createStars();
     this.rain = createRain();
     scene.add(this.stars.mesh, this.rain.mesh);
+
+    // The shimmering wind-wall: the visible face of the world border.
+    this.borderTex = makeBorderTexture();
+    const borderWall = new THREE.Mesh(
+      new THREE.CylinderGeometry(WORLD_RADIUS, WORLD_RADIUS, 4200, 160, 1, true),
+      new THREE.MeshBasicMaterial({
+        map: this.borderTex,
+        color: 0xaadcf5,
+        transparent: true,
+        opacity: 0.7,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        fog: true,
+      }),
+    );
+    borderWall.position.y = 1900;
+    borderWall.renderOrder = 20;
+    scene.add(borderWall);
     this.weather = new WeatherMap(this.flight.pos.x, this.flight.pos.z);
     this.cloudMat = createCloudMaterial(cloud3d, this.weather);
     this.cloudMat.defines.STEPS = q.steps;
@@ -673,6 +726,7 @@ export class Game {
     this.motes.uniforms.uTime.value = t;
     this.motes.uniforms.uCenter.value.copy(this.camera.position).addScaledVector(fwd, 30);
     this.motes.uniforms.uDensity.value = (b.c + b.j * 0.75) * (1 - smoothstep(90, 170, f.pos.y)) * (1 - above);
+    if (this.borderTex) this.borderTex.offset.x = (this.borderTex.offset.x + dt * 0.006) % 1;
     this.sparks.update(dt);
     this.streaks.update(dt, f.speed, this.camera);
     const trail = clamp(smoothstep(45, 110, f.speed) + Math.abs(f.yawRate) * smoothstep(12, 45, f.speed) * 0.7, 0, 1);
@@ -741,6 +795,7 @@ export class Game {
         px: f.pos.x,
         pz: f.pos.z,
         canSwitch: true, // mounts can be swapped anytime, even mid-flight
+        edge: f.edge,
       });
     }
     this.fade = Math.min(1, this.fade + dt * 2);

@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import type { Controls, Input } from "./input";
 import { clamp, lerp, smoothstep } from "./noise";
-import { forestDensity, heightAt, newBiomes, SPAWN } from "./world";
+import { forestDensity, heightAt, newBiomes, SPAWN, WORLD_RADIUS } from "./world";
 
 /** Unconditionally stable damped spring (implicit integration). */
 export class Spring {
@@ -47,6 +47,8 @@ export class Flight {
   state: FlightState = "air";
   yaw = SPAWN.yaw;
   speed = 0;
+  /** 0..1 proximity to the world border — drives the HUD warning. */
+  edge = 0;
   /** Top speeds (m/s) for the current mount — set by the Game on species swap. */
   cruiseSpeed = CRUISE;
   sprintSpeed = SPRINT;
@@ -157,6 +159,7 @@ export class Flight {
     this.yaw = this.pathYaw = yaw;
     this.pathPitch = this.speed = 0;
     this.state = "air";
+    this.edge = 0;
     this.launchIn = -1;
     this.feetDown = false;
     this.swim = this.climbing = 0;
@@ -258,6 +261,37 @@ export class Flight {
       else this.stepAir(h, c, stroke);
       this.stepBody(h, c);
     }
+    this.applyBorder(dt);
+  }
+
+  /**
+   * The world border: a shimmering wind-wall at WORLD_RADIUS. From 6450 m out
+   * the air itself bends the mount back toward the centre; at the wall the
+   * position is clamped and outward momentum is removed, so the realm can
+   * never be flown out of — and the rider can never get lost in the void.
+   */
+  private applyBorder(dt: number) {
+    const r = Math.hypot(this.pos.x, this.pos.z);
+    this.edge = smoothstep(6150, WORLD_RADIUS, r);
+    if (r <= 1) return;
+    const ux = this.pos.x / r;
+    const uz = this.pos.z / r;
+    if (r > WORLD_RADIUS) {
+      this.pos.x = ux * WORLD_RADIUS;
+      this.pos.z = uz * WORLD_RADIUS;
+      const vr = this.vel.x * ux + this.vel.z * uz;
+      if (vr > 0) {
+        this.vel.x -= ux * vr;
+        this.vel.z -= uz * vr;
+      }
+    }
+    const bend = smoothstep(6450, WORLD_RADIUS, r);
+    if (bend <= 0) return;
+    const homeYaw = Math.atan2(-this.pos.x, -this.pos.z);
+    const err = wrapAngle(homeYaw - this.pathYaw);
+    const authority = bend * (this.state === "air" || this.state === "takeoff" ? 1 : 0.35);
+    this.yaw += err * Math.min(1, authority * dt * 1.5);
+    this.pathYaw += err * Math.min(1, authority * dt * 2.1);
   }
 
   // ------------------------------------------------------------ in the air

@@ -214,7 +214,7 @@ export function PauseMenu(props: {
           <QualityPicker value={props.quality} onChange={props.onQuality} />
         </div>
         <div className="mt-4 rounded-xl border border-amber-100/15 bg-black/25 px-3 py-2.5 text-center text-[12px] text-amber-100/75">
-          🗺️ The full map and all your <b>Skins</b> live here — press <b>M</b>. No quests, no borders: the whole island is open to explore.
+          🗺️ The full map and all your <b>Skins</b> live here — press <b>M</b>. No quests, no locks: the whole island is open to explore — only the shimmering wind-wall at the realm's edge gently turns you back.
         </div>
         <ul className="mt-4 space-y-1 border-t border-amber-100/10 pt-3">
           {props.touch ? (
