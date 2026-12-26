@@ -91,6 +91,21 @@ export default function App() {
   const [banner, setBanner] = useState<{ id: number; key: number } | null>(null);
   const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
   const [quality, setQuality] = useState<Quality>(defaultQuality);
+  const [nameTaken, setNameTaken] = useState(false);
+  const nameTakenRef = useRef(false);
+  const [joining, setJoining] = useState(false);
+  const joiningRef = useRef(false);
+  const joinTimerRef = useRef(0);
+  const [resScale, setResScale] = useState<number>(() => {
+    try {
+      const v = parseFloat(localStorage.getItem("skyborne_res_scale") ?? "");
+      if (Number.isFinite(v) && v >= 0.5 && v <= 1) return v;
+    } catch {
+      /* storage unavailable */
+    }
+    return isTouch ? 0.8 : 1;
+  });
+  const resScaleRef = useRef(resScale);
   const [muted, setMuted] = useState(false);
   const [invert, setInvert] = useState(false);
   const [mouseControls, setMouseControls] = useState(loadMouseControls);
@@ -124,6 +139,36 @@ export default function App() {
     setPaused(next);
   }, []);
 
+  const start = useCallback(() => {
+    if (nameTakenRef.current) {
+      setToast({ text: "✨ That name is already taken in this sky — choose another name", key: performance.now() });
+      return;
+    }
+    const game = gameRef.current;
+    if (!game) return;
+    pausedRef.current = false;
+    setPaused(false);
+    game.start();
+    if (game.netJoined()) {
+      setPhase("playing");
+      return;
+    }
+    // Entering the sky waits for the relay to accept our name (or fail):
+    // a duplicate name is refused at the door until a fresh one is picked.
+    // If the relay never answers (offline/solo), enter anyway after a grace wait.
+    joiningRef.current = true;
+    setJoining(true);
+    game.setPaused(true);
+    window.clearTimeout(joinTimerRef.current);
+    joinTimerRef.current = window.setTimeout(() => {
+      if (!joiningRef.current) return;
+      joiningRef.current = false;
+      setJoining(false);
+      gameRef.current?.setPaused(false);
+      setPhase("playing");
+    }, 3000);
+  }, []);
+
   useEffect(() => {
     const host = hostRef.current!;
     const game = new Game(
@@ -131,10 +176,8 @@ export default function App() {
       {
         onProgress: (p, label) => setProgress({ p, label }),
         onReady: () => {
-          if (params.has("autostart")) {
-            game.start();
-            setPhase("playing");
-          } else setPhase("title");
+          if (params.has("autostart")) start();
+          else setPhase("title");
         },
         onStats: (s) => {
           setStats(s);
@@ -160,6 +203,26 @@ export default function App() {
           dragonSkinRef.current = id;
           setDragonSkin(id);
         },
+        onNameTaken: () => {
+          nameTakenRef.current = true;
+          setNameTaken(true);
+          if (joiningRef.current) {
+            joiningRef.current = false;
+            setJoining(false);
+            window.clearTimeout(joinTimerRef.current);
+          }
+        },
+        onNetAccepted: () => {
+          nameTakenRef.current = false;
+          setNameTaken(false);
+          if (joiningRef.current) {
+            joiningRef.current = false;
+            setJoining(false);
+            window.clearTimeout(joinTimerRef.current);
+            gameRef.current?.setPaused(false);
+            setPhase("playing");
+          }
+        },
         onMouseReleased: () => {
           releasedAt.current = performance.now();
           if (editHudRef.current) return;
@@ -175,6 +238,7 @@ export default function App() {
     game.owlSkin = owlSkinRef.current;
     gameRef.current = game;
     game.setNetName(loadUsername());
+    game.setResScale(resScaleRef.current);
     setOwlUnlocked(game.isOwlUnlocked());
     game
       .init()
@@ -186,16 +250,10 @@ export default function App() {
         setError(e instanceof Error ? e.message : String(e));
       });
     return () => {
+      window.clearTimeout(joinTimerRef.current);
       gameRef.current = null;
       game.dispose();
     };
-  }, []);
-
-  const start = useCallback(() => {
-    pausedRef.current = false;
-    setPaused(false);
-    gameRef.current?.start();
-    setPhase("playing");
   }, []);
 
   const togglePause = useCallback(() => {
@@ -279,6 +337,8 @@ export default function App() {
       .join("")
       .slice(0, 20);
     setUsername(clean);
+    setNameTaken(false);
+    nameTakenRef.current = false;
     gameRef.current?.setNetName(clean);
     try {
       localStorage.setItem("skyborne_username_v1", clean);
@@ -346,6 +406,18 @@ export default function App() {
     qualityRef.current = q;
     setQuality(q);
     gameRef.current?.setQuality(q);
+  };
+
+  const changeResScale = (v: number) => {
+    const next = Math.max(0.5, Math.min(1, v));
+    resScaleRef.current = next;
+    setResScale(next);
+    gameRef.current?.setResScale(next);
+    try {
+      localStorage.setItem("skyborne_res_scale", String(next));
+    } catch {
+      /* ignore storage errors */
+    }
   };
 
   useEffect(() => {
@@ -481,9 +553,12 @@ export default function App() {
         />
       )}
 
-      {phase === "playing" && isTouch && !paused && !mapOpen && !editHud && (
+      {phase === "playing" && isTouch && !mapOpen && (!paused || editHud) && (
         <TouchControls
+          edit={editHud}
+          onDoneEdit={exitEditHud}
           onKey={(k, d) => gameRef.current?.input?.setVirtual(k, d)}
+          onAxis={(s, c) => gameRef.current?.input?.setVirtualAxis(s, c)}
           onLand={() => gameRef.current?.input?.queueLanding()}
         />
       )}
@@ -511,10 +586,13 @@ export default function App() {
           username={displayName}
           touch={isTouch}
           players={stats?.players ?? 0}
+          resScale={resScale}
+          onResScale={changeResScale}
+          nameTaken={nameTaken}
         />
       )}
 
-      {phase !== "loading" && <TitleScreen onStart={start} quality={quality} onQuality={changeQuality} leaving={phase === "playing"} username={username} onUsername={changeUsername} touch={isTouch} />}
+      {phase !== "loading" && <TitleScreen onStart={start} quality={quality} onQuality={changeQuality} leaving={phase === "playing"} username={username} onUsername={changeUsername} touch={isTouch} nameTaken={nameTaken} joining={joining} resScale={resScale} onResScale={changeResScale} />}
       <LoadingScreen progress={progress.p} label={progress.label} leaving={phase !== "loading"} />
 
       {error && (

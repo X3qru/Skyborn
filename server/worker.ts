@@ -105,27 +105,25 @@ export class Room {
       }
       const wasJoined = s.joined;
       const wanted = String(m.name ?? "").trim().slice(0, 24) || "Skyfarer";
-      // names are unique in the room — duplicates get a numeric suffix
-      const taken = new Set(
-        this.sessions()
-          .filter((p) => p.ws !== ws && p.s.joined)
-          .map((p) => p.s.name.toLowerCase()),
+      // Names are unique in the room: a duplicate is refused entry until that
+      // rider picks a different name (the socket stays open for a retry).
+      const taken = this.sessions().some(
+        (p) => p.ws !== ws && p.s.joined && p.s.name.toLowerCase() === wanted.toLowerCase(),
       );
-      let finalName = wanted;
-      for (let n = 2; taken.has(finalName.toLowerCase()) && n < 100; n++) {
-        const suf = ` ${n}`;
-        finalName = wanted.slice(0, 24 - suf.length) + suf;
+      if (taken) {
+        this.send(ws, { t: "name-taken", name: wanted });
+        return;
       }
       const prevName = s.name;
-      s.name = finalName;
+      s.name = wanted;
       s.sp = cleanSpecies(m.sp);
       s.sk = String(m.sk ?? "").slice(0, 32);
       s.joined = true;
       ws.serializeAttachment(s);
-      if (wasJoined && finalName !== prevName) {
+      this.send(ws, { t: "name-ok", name: s.name });
+      if (wasJoined && s.name !== prevName) {
         this.broadcast({ t: "rename", id: s.id, name: s.name }, ws);
       }
-      if (finalName !== wanted) this.send(ws, { t: "renamed", name: s.name });
       if (!wasJoined) {
         const others = this.sessions()
           .filter((p) => p.ws !== ws && p.s.joined)

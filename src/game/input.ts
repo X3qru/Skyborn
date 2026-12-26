@@ -76,6 +76,7 @@ function eventIds(e: KeyboardEvent): string[] {
 export class Input {
   private held = new Map<string, number>();
   private virtual = new Map<VirtualKey, number>();
+  private virtualAxis = { steer: 0, climb: 0 };
   private seq = 0;
   orbitYaw = 0;
   orbitPitch = 0;
@@ -272,6 +273,13 @@ export class Input {
     } else this.virtual.delete(key);
   }
 
+  /** Analog stick axes from the touch joystick (steer: + = left, climb: + = up). */
+  setVirtualAxis(steer: number, climb: number) {
+    const clamp = (v: number) => Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0));
+    this.virtualAxis.steer = clamp(steer);
+    this.virtualAxis.climb = clamp(climb);
+  }
+
   /** Latest press sequence among any of the given physical keys and virtual pads. */
   private latest(keys: string[], pads: readonly string[]): number {
     let best = -1;
@@ -299,6 +307,10 @@ export class Input {
     let turn = leftT > rightT ? 1 : rightT > leftT ? -1 : 0;
     let forward = has("ControlLeft", "ControlRight", "Space") || this.virtual.has("forward");
     let sprint = has("ShiftLeft", "ShiftRight") || this.virtual.has("sprint");
+
+    // Touch joystick fills in when no digital key is held.
+    if (turn === 0 && this.virtualAxis.steer !== 0) turn = this.virtualAxis.steer;
+    if (pitch === 0 && this.virtualAxis.climb !== 0) pitch = this.virtualAxis.climb;
 
     // Mouse Flight Controls: steer smoothly toward where the mouse aims (keyboard keys still override when pressed)
     if (this.mouseSteer && this.enabled) {
@@ -338,6 +350,7 @@ export class Input {
     return {
       held: [...this.held.keys()],
       virtual: [...this.virtual.keys()],
+      axis: { ...this.virtualAxis },
       ctrl: this.read(false),
     };
   }

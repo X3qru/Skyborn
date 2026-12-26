@@ -60,8 +60,9 @@ const QUALITY = {
   // 🥔 Potato: for ancient laptops, school Chromebooks and toasters. Half-res
   // rendering, no shadows/reflections/bloom, short view distance, coarse tiles.
   potato: {
-    dpr: 0.5,
-    maxPixels: 0.45e6,
+    // Resolution is governed by the user's slider, not the preset.
+    dpr: 99,
+    maxPixels: 1e9,
     samples: 0,
     shadows: false,
     shadow: 256,
@@ -81,8 +82,8 @@ const QUALITY = {
     painterly: false,
   },
   very_low: {
-    dpr: 0.65,
-    maxPixels: 0.92e6,
+    dpr: 99,
+    maxPixels: 1e9,
     samples: 0,
     shadows: false,
     shadow: 512,
@@ -102,8 +103,8 @@ const QUALITY = {
     painterly: false,
   },
   low: {
-    dpr: 0.85,
-    maxPixels: 1.5e6,
+    dpr: 99,
+    maxPixels: 1e9,
     samples: 0,
     shadows: true,
     shadow: 1024,
@@ -123,8 +124,8 @@ const QUALITY = {
     painterly: false,
   },
   medium: {
-    dpr: 1.1,
-    maxPixels: 2.1e6,
+    dpr: 99,
+    maxPixels: 1e9,
     samples: 4,
     shadows: true,
     shadow: 1536,
@@ -144,8 +145,8 @@ const QUALITY = {
     painterly: true,
   },
   high: {
-    dpr: 1.55,
-    maxPixels: 3.1e6,
+    dpr: 99,
+    maxPixels: 1e9,
     samples: 4,
     shadows: true,
     shadow: 2048,
@@ -211,6 +212,10 @@ export interface GameCallbacks {
   onDragonSkin(id: DragonSkinId): void;
   /** The browser released the mouse (Esc). */
   onMouseReleased(): void;
+  /** The relay accepted our rider name (we are in the sky). */
+  onNetAccepted(): void;
+  /** The relay refused our name because it is already taken in this sky. */
+  onNameTaken(): void;
 }
 
 const IDLE: Controls = { pitch: 0, turn: 0, forward: false, sprint: false, lookPitch: 0 };
@@ -321,7 +326,8 @@ export class Game {
   private disposed = false;
   private needsRender = false;
   private loadStart = performance.now();
-  private resScale = window.matchMedia?.("(pointer: coarse)").matches ? 0.7 : 1;
+  private resScale = 1; // adaptive dip multiplier (0.4..1) driven by frame times
+  private userScale = 1; // resolution slider (0.5..1) set from the menus
   private perfTime = 0;
   private perfFrames = 0;
   private fps = 60;
@@ -330,6 +336,7 @@ export class Game {
   private mountTex: ConstructorParameters<typeof Dragon>[0] | null = null;
   private net: NetClient | null = null;
   private netName = "Skyfarer";
+  private netNameOk = "Skyfarer";
   private remotes = new Map<string, RemoteRider>();
   private region = -1;
   private dayT = 0.14;
@@ -576,8 +583,12 @@ export class Game {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     const q = QUALITY[this.quality];
-    let dpr = Math.min(window.devicePixelRatio || 1, q.dpr) * this.resScale;
-    dpr = Math.min(dpr, Math.sqrt(q.maxPixels / Math.max(1, w * h)));
+    // Resolution = slider x adaptive dip; phones also get a hard pixel cap
+    // so a high-density panel cannot bury a weak GPU.
+    const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+    const hardCap = coarse ? 2.4e6 : Number.POSITIVE_INFINITY;
+    let dpr = Math.min(window.devicePixelRatio || 1, q.dpr) * this.userScale * this.resScale;
+    dpr = Math.min(dpr, Math.sqrt(Math.min(q.maxPixels, hardCap) / Math.max(1, w * h)));
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     const size = this.renderer.getDrawingBufferSize(this.tmp2);
@@ -1012,6 +1023,16 @@ export class Game {
     this.audio.setPaused(p);
   }
 
+  /** Resolution slider (0.5..1) from the menus — applies immediately. */
+  setResScale(v: number) {
+    this.userScale = Math.max(0.5, Math.min(1, Number.isFinite(v) ? v : 1));
+    this.resize();
+  }
+
+  netJoined() {
+    return this.net?.accepted ?? false;
+  }
+
   setQuality(quality: Quality) {
     this.quality = quality;
     if (!this.post) return;
@@ -1110,9 +1131,17 @@ export class Game {
       () => ({ species: this.species, skin: this.skinIdOf(this.species) }),
       {
         onOpen: () => this.cb.onNotice("🌐 Multiplayer connected — other riders will appear in your sky"),
-        onRenamed: (name) => {
-          this.netName = name;
-          this.cb.onNotice(`✨ That name was taken — you're flying as "${name}"`);
+        onNameOk: (name) => {
+          if (name) {
+            this.netNameOk = name;
+            this.netName = name;
+          }
+          this.cb.onNetAccepted();
+        },
+        onNameTaken: () => {
+          this.netName = this.netNameOk;
+          this.cb.onNotice("✨ That name is already taken in this sky");
+          this.cb.onNameTaken();
         },
         onRename: (id, name) => this.renameRemote(id, name),
         onClose: () => {

@@ -40,8 +40,10 @@ export interface NetEvents {
   onPose(id: string, snap: FlightSnapshot): void;
   onOpen(): void;
   onClose(): void;
-  /** Server changed our name (it was taken) — tell the player their final name. */
-  onRenamed?(name: string): void;
+  /** Server accepted our name (we are in the sky). */
+  onNameOk?(name: string): void;
+  /** Server refused our name (already taken by another rider). */
+  onNameTaken?(): void;
   /** Another rider's name changed (re-hello with a new final name). */
   onRename?(id: string, name: string): void;
 }
@@ -103,6 +105,7 @@ const SEND_HZ = 12;
 
 export class NetClient {
   connected = false;
+  accepted = false;
   private ws: WebSocket | null = null;
   private closed = false;
   private sendT = 0;
@@ -131,6 +134,7 @@ export class NetClient {
     ws.onclose = () => {
       const was = this.connected;
       this.connected = false;
+      this.accepted = false;
       if (was && !this.closed) this.ev.onClose();
     };
     ws.onerror = () => {
@@ -197,8 +201,11 @@ export class NetClient {
       for (const p of m.players) this.ev.onJoin(p.id, p.name, cleanSpecies(p.sp));
     } else if (m.t === "join" && m.id) {
       this.ev.onJoin(m.id, m.name ?? "Skyfarer", cleanSpecies(m.sp));
-    } else if (m.t === "renamed" && m.name) {
-      this.ev.onRenamed?.(m.name);
+    } else if (m.t === "name-taken") {
+      this.ev.onNameTaken?.();
+    } else if (m.t === "name-ok") {
+      this.accepted = true;
+      this.ev.onNameOk?.(m.name ?? "");
     } else if (m.t === "rename" && m.id) {
       this.ev.onRename?.(m.id, m.name ?? "Skyfarer");
     } else if (m.t === "leave" && m.id) {

@@ -28,7 +28,7 @@ export const CONTROLS: { keys: React.ReactNode; label: string }[] = [
 ];
 
 export const TOUCH_HINTS = [
-  "🕹️ Left pad — steer, climb & dive",
+  "🕹️ Left joystick — steer, climb & dive",
   "🚀 Hold FLY to fly · Dive button to sprint down",
   "👆 Drag the sky to look around · pinch to zoom",
   "🦅 Bird button (top right) — switch mount anytime",
@@ -62,6 +62,25 @@ export function QualityPicker({ value, onChange }: { value: Quality; onChange: (
         ))}
       </div>
     </div>
+  );
+}
+
+export function ResolutionSlider({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="flex items-center gap-2.5 text-sm text-amber-100/85">
+      <span className="font-serif-soft">Resolution</span>
+      <input
+        type="range"
+        min={0.5}
+        max={1}
+        step={0.05}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-28 accent-amber-300"
+        aria-label="Render resolution"
+      />
+      <span className="w-10 text-xs text-amber-100/60">{Math.round(value * 100)}%</span>
+    </label>
   );
 }
 
@@ -107,7 +126,7 @@ function Seal() {
   );
 }
 
-export function TitleScreen(props: { onStart: () => void; quality: Quality; onQuality: (q: Quality) => void; leaving: boolean; username: string; onUsername: (v: string) => void; touch: boolean }) {
+export function TitleScreen(props: { onStart: () => void; quality: Quality; onQuality: (q: Quality) => void; leaving: boolean; username: string; onUsername: (v: string) => void; touch: boolean; nameTaken: boolean; joining: boolean; resScale: number; onResScale: (v: number) => void }) {
   return (
     <div
       className={cn(
@@ -159,15 +178,22 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
             autoComplete="off"
             className="mt-1.5 w-64 rounded-full bg-white/10 px-4 py-2 text-base text-amber-50 outline-none ring-1 ring-amber-100/30 placeholder:text-amber-100/40 focus:ring-amber-200/80"
           />
+          {props.nameTaken && (
+            <p className="mt-2 text-xs font-semibold text-red-300">✖ That name is already in use in this sky — pick another name to enter.</p>
+          )}
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-5">
           <button
             onClick={props.onStart}
+            disabled={props.joining}
             className="group relative overflow-hidden rounded-full bg-gradient-to-b from-red-500 to-red-800 px-9 py-3.5 font-display text-sm font-bold tracking-[0.25em] text-amber-50 shadow-[0_10px_35px_rgba(220,60,30,0.45)] ring-1 ring-amber-200/60 transition hover:scale-[1.04] hover:brightness-110"
           >
-            TAKE FLIGHT
+            {props.joining ? "ENTERING THE SKY…" : "TAKE FLIGHT"}
           </button>
           <QualityPicker value={props.quality} onChange={props.onQuality} />
+        </div>
+        <div className="mt-4">
+          <ResolutionSlider value={props.resScale} onChange={props.onResScale} />
         </div>
         <p className="mt-3 text-[11px] uppercase tracking-[0.2em] text-amber-100/40">{props.touch ? "sound on for the full journey" : "or press Enter · sound on for the full journey"}</p>
       </div>
@@ -190,6 +216,9 @@ export function PauseMenu(props: {
   username: string;
   touch: boolean;
   players: number;
+  resScale: number;
+  onResScale: (v: number) => void;
+  nameTaken: boolean;
 }) {
   const toggle = (label: string, sub: string | null, on: boolean, fn: () => void) => (
     <button onClick={fn} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm text-amber-50/90 transition hover:bg-white/5">
@@ -209,20 +238,25 @@ export function PauseMenu(props: {
         <h3 className="text-center font-display text-lg font-bold tracking-[0.3em] text-amber-100">RESTING</h3>
         <p className="mt-0.5 text-center font-serif-soft text-sm italic text-amber-100/60">The mount waits on the wind.</p>
         <p className="mt-1.5 text-center font-display text-[11px] font-bold uppercase tracking-[0.3em] text-amber-200/85">{props.username}</p>
+        {props.nameTaken && (
+          <p className="mt-1 text-center text-[11px] font-semibold text-red-300">✖ Name taken — you're flying under your previous name</p>
+        )}
 
         <div className="my-4 space-y-1">
           {toggle("Sound", null, !props.muted, props.onMute)}
-          {toggle(
-            "Mouse flight controls",
-            props.mouseControls ? "ON — move mouse to steer up, down, left & right" : "OFF — regular keyboard steering (mouse looks around)",
-            props.mouseControls,
-            props.onMouseControls,
-          )}
+          {!props.touch &&
+            toggle(
+              "Mouse flight controls",
+              props.mouseControls ? "ON — move mouse to steer up, down, left & right" : "OFF — regular keyboard steering (mouse looks around)",
+              props.mouseControls,
+              props.onMouseControls,
+            )}
           {toggle("Invert pitch", props.invert ? "W / mouse-up dives" : "W / mouse-up climbs", props.invert, props.onInvert)}
-          {toggle("Edit HUD layout", "Drag panels anywhere and scale them", props.editHud, props.onEditHud)}
+          {toggle("Edit HUD layout", props.touch ? "Drag panels, joystick and buttons anywhere" : "Drag panels anywhere and scale them", props.editHud, props.onEditHud)}
         </div>
-        <div className="flex justify-center">
+        <div className="flex flex-col items-center gap-3">
           <QualityPicker value={props.quality} onChange={props.onQuality} />
+          <ResolutionSlider value={props.resScale} onChange={props.onResScale} />
         </div>
         <div className="mt-4 rounded-xl border border-amber-100/15 bg-black/25 px-3 py-2.5 text-center text-[12px] text-amber-100/75">
           🗺️ The full map and all your <b>Skins</b> live here — press <b>M</b>. No quests, no locks: the whole island is open to explore — only the shimmering wind-wall at the realm's edge gently turns you back.
