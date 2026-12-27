@@ -1,7 +1,7 @@
 // Drifting leaves, snow/fireflies, golden sparks, wind streaks, wingtip trails
 // and distant bird flocks.
 import * as THREE from "three";
-import { SUN_GLSL } from "./atmosphere";
+import { SUN_UNIFORM } from "./atmosphere";
 import { heightAt } from "./world";
 
 const fogUniforms = (extra: Record<string, THREE.IUniform>) => Object.assign(THREE.UniformsUtils.merge([THREE.UniformsLib.fog]), extra);
@@ -23,7 +23,7 @@ export function createLeaves(map: THREE.Texture, count: number) {
   geo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seed, 4));
   geo.setAttribute("aColor", new THREE.InstancedBufferAttribute(color, 3));
   geo.instanceCount = count;
-  const uniforms = fogUniforms({ uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uDensity: { value: 1 }, uMap: { value: map } });
+  const uniforms = fogUniforms({ uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uDensity: { value: 1 }, uMap: { value: map }, uSunDir: SUN_UNIFORM });
   const mat = new THREE.ShaderMaterial({
     fog: true,
     side: THREE.DoubleSide,
@@ -32,6 +32,7 @@ export function createLeaves(map: THREE.Texture, count: number) {
       uniform float uTime;
       uniform vec3 uCenter;
       uniform float uDensity;
+      uniform vec3 uSunDir;
       attribute vec4 aSeed;
       attribute vec3 aColor;
       varying vec2 vUv;
@@ -52,7 +53,7 @@ export function createLeaves(map: THREE.Texture, count: number) {
         mat3 R = rot(normalize(aSeed.zxy - 0.5 + vec3(0.001)), uTime * (1.4 + aSeed.w * 2.6) + aSeed.x * 30.0);
         float keep = step(fract(aSeed.w * 7.31), uDensity) * step(0.6, p.y) * step(5.0, distance(p, cameraPosition));
         vec3 n = R * vec3(0.0, 0.0, 1.0);
-        float lit = 0.55 + abs(dot(n, ${SUN_GLSL})) * 0.95;
+        float lit = 0.55 + abs(dot(n, uSunDir)) * 0.95;
         vUv = uv;
         vColor = aColor * lit;
         vec4 mvPosition = viewMatrix * vec4(p + R * (position * (0.55 + aSeed.y * 0.6)) * keep, 1.0);
@@ -400,6 +401,7 @@ export class Birds {
     const mat = new THREE.MeshBasicMaterial({ color: "#3a2a2c", side: THREE.DoubleSide });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
+      shader.uniforms.uSunDir = SUN_UNIFORM;
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nuniform float uTime;")
         .replace(

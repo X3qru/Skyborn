@@ -1,6 +1,7 @@
 // Orchestrates rendering, simulation and streaming.
 import * as THREE from "three";
-import { createSky, installAtmosphere } from "./atmosphere";
+import { createSky, installAtmosphere, SUN_UNIFORM } from "./atmosphere";
+import { createIslandWorld, islandGroundAt, type IslandWorld } from "./islands";
 import { AudioEngine } from "./audio";
 import { createCloudMaterial, WeatherMap } from "./clouds";
 import { Dragon, type Species } from "./dragon";
@@ -179,6 +180,16 @@ interface RemoteRider {
   lastSeen: number;
 }
 
+/** Another rider's live position, for plotting on the map. */
+export interface MapFriend {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  sp: Species;
+}
+
 export interface HudStats {
   speed: number;
   altitude: number;
@@ -191,6 +202,7 @@ export interface HudStats {
   clock: string;
   weather: WeatherKind;
   px: number;
+  py: number;
   pz: number;
   canSwitch: boolean;
   /** 0..1 proximity to the world border. */
@@ -216,16 +228,23 @@ export interface GameCallbacks {
   onNetAccepted(): void;
   /** The relay refused our name because it is already taken in this sky. */
   onNameTaken(): void;
+  /** Login/sign-up/token accepted — we are flying as this account. */
+  onAuthOk?(name: string): void;
+  /** Login/sign-up refused with a human-readable reason. */
+  onAuthError?(code: string, msg: string): void;
+  /** Logged out — session token forgotten, back to the title screen. */
+  onLoggedOut?(): void;
 }
 
 const IDLE: Controls = { pitch: 0, turn: 0, forward: false, sprint: false, lookPitch: 0 };
-const SUN = new THREE.Vector3(...SUN_DIR);
 const HAZE = [new THREE.Color("#ecc59a"), new THREE.Color("#a9c8cc"), new THREE.Color("#c4d0ee"), new THREE.Color("#f4cd9e"), new THREE.Color("#a8cc9a"), new THREE.Color("#f0cd96"), new THREE.Color("#d3e2f2")];
 const DEEP = [new THREE.Color("#10404c"), new THREE.Color("#07463f"), new THREE.Color("#163a58"), new THREE.Color("#0b3d33"), new THREE.Color("#175f6e"), new THREE.Color("#1c4a66")];
 const SHALLOW = [new THREE.Color("#2a7470"), new THREE.Color("#1b8c72"), new THREE.Color("#2f6c8e"), new THREE.Color("#2f8f6a"), new THREE.Color("#3a9a94"), new THREE.Color("#5f9ec4")];
 const DAY_SUN = new THREE.Color("#ffd19a");
 const DUSK_SUN = new THREE.Color("#ff8438");
 const MOON_SUN = new THREE.Color("#8fb0ff");
+const FILL_DAY = new THREE.Color("#ffc7a2");
+const FILL_NIGHT = new THREE.Color("#9db8ff");
 const NIGHT_HAZE = new THREE.Color("#131e36");
 const DUSK_HAZE = new THREE.Color("#f0a45e");
 const MIST_HAZE = new THREE.Color("#ecd3a8");
@@ -308,6 +327,7 @@ export class Game {
   private sparks!: Sparks;
   private leaves!: ReturnType<typeof createLeaves>;
   private snow!: ReturnType<typeof createDrift>;
+  private islands!: IslandWorld;
   private motes!: ReturnType<typeof createDrift>;
   private streaks = new WindStreaks();
   private trails = [new Trail(), new Trail()];
@@ -365,6 +385,8 @@ export class Game {
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector2();
   private sunUv = new THREE.Vector2();
+  private sunDirV = new THREE.Vector3(...SUN_DIR);
+  private sunLightDir = new THREE.Vector3(...SUN_DIR);
   private controls: Controls = { ...IDLE };
   private override: Controls | null = null;
   invertPitch = false;
@@ -480,6 +502,8 @@ export class Game {
       griffinWingNormal: griffinWingNormalTexture(),
       griffinFeather: initialGTex.feather,
     };
+    this.islands = createIslandWorld();
+    this.scene.add(this.islands.group);
     this.mountTex = tex;
     this.dragon = new Dragon(tex, "dragon");
     this.griffin = new Dragon(tex, "griffin");
@@ -740,12 +764,19 @@ export class Game {
     this.sky.uniforms.uDay.value = this.day.day;
     this.sky.uniforms.uNight.value = this.day.night;
     this.weather.update(f.pos.x, f.pos.z);
+    this.islands.update(t);
 
     // sun shadow follows the dragon (ground height sampled once per frame)
-    const groundH = heightAt(f.pos.x, f.pos.z);
+    const islGround = islandGroundAt(f.pos.x, f.pos.z);
+    const groundH = Math.max(heightAt(f.pos.x, f.pos.z), islGround > -Infinity && f.pos.y > islGround - 40 ? islGround : -Infinity);
     const snap = (v: number) => Math.round(v / 2) * 2;
     this.sun.target.position.set(snap(f.pos.x), snap(Math.max(groundH, f.pos.y - 50)), snap(f.pos.z));
-    this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 320);
+    this.sunLightDir.copy(this.sunDirV);
+    this.sunLightDir.y = Math.max(this.sunLightDir.y, 0.06);
+    this.sunLightDir.normalize();
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunLightDir, 320);
+    // the fill light rides opposite the sun - by night it becomes the moon
+    this.fill.position.set(-this.sunDirV.x * 300, Math.max(-this.sunDirV.y, 0.22) * 300, -this.sunDirV.z * 300);
 
     // particles
     const q = QUALITY[this.quality];
@@ -828,6 +859,7 @@ export class Game {
         clock: this.day.clock,
         weather: this.weatherKind,
         px: f.pos.x,
+        py: f.pos.y,
         pz: f.pos.z,
         canSwitch: true, // mounts can be swapped anytime, even mid-flight
         edge: f.edge,
@@ -854,8 +886,8 @@ export class Game {
     renderer.render(this.scene, cam);
 
     const view = cam.getWorldDirection(this.tmp);
-    const facing = view.dot(SUN);
-    const sp = this.tmp.copy(cam.position).addScaledVector(SUN, 1000).project(cam);
+    const facing = view.dot(this.sunDirV);
+    const sp = this.tmp.copy(cam.position).addScaledVector(this.sunDirV, 1000).project(cam);
     this.sunUv.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
     const rays = q.bloom ? smoothstep(0.25, 0.8, facing) * 0.6 * (1 - this.day.night * 0.92) : 0;
     this.post.render(cam, {
@@ -882,6 +914,16 @@ export class Game {
     this.dayT = (this.dayT + dt / DAY_LENGTH) % 1;
     this.day = dayState(this.dayT);
     const d = this.day;
+    // Sun path: arcs east-west as the day turns; elevation follows the day
+    // curve, compressed so noon tops out near 50 deg. Tuned so dayT~0.14
+    // starts where the old fixed sun sat. One shared uniform (SUN_UNIFORM)
+    // feeds the sky dome, fog glow, water glints and cloud silvering.
+    const th = d.t * Math.PI * 2;
+    const el = Math.asin(clamp(Math.sin(th), -1, 1)) * 0.55;
+    const horiz = Math.cos(el);
+    const az = -1.532 + th;
+    this.sunDirV.set(Math.sin(az) * horiz, Math.sin(el), Math.cos(az) * horiz).normalize();
+    SUN_UNIFORM.value.copy(this.sunDirV);
     this.weatherT -= dt;
     if (this.weatherT <= 0) {
       this.weatherT = 14 + Math.random() * 12;
@@ -905,7 +947,8 @@ export class Game {
     this.hemi.intensity = 0.2 + d.day * 1.25;
     this.hemi.color.copy(HEMI_NIGHT).lerp(HEMI_DAY, d.day);
     this.hemi.groundColor.copy(HEMI_GND_NIGHT).lerp(HEMI_GND_DAY, d.day);
-    this.fill.intensity = 0.1 + d.day * 0.45;
+    this.fill.intensity = 0.12 + d.day * 0.33 + d.night * 0.42;
+    this.fill.color.copy(FILL_NIGHT).lerp(FILL_DAY, d.day);
 
     this.stars.material.opacity = d.night * 0.95;
     this.stars.mesh.position.copy(this.camera.position);
@@ -1121,6 +1164,36 @@ export class Game {
     this.net?.setName();
   }
 
+  /** Log in with username + password (relay replies via callbacks). */
+  login(name: string, pass: string) {
+    this.net?.login(name, pass);
+  }
+
+  /** Create an account and enter the sky under it. */
+  signup(name: string, pass: string) {
+    this.net?.signup(name, pass);
+  }
+
+  /** Log out: forget the session token and leave the sky. */
+  logout() {
+    this.net?.logout();
+  }
+
+  /** Canonical account name when authenticated, else null. */
+  accountName(): string | null {
+    return this.net?.account ?? null;
+  }
+
+  /** Live positions of other riders (for the map). */
+  friendDots(): MapFriend[] {
+    const out: MapFriend[] = [];
+    for (const r of this.remotes.values()) {
+      const p = r.dragon.group.position;
+      out.push({ id: r.id, name: r.name, x: p.x, y: p.y, z: p.z, sp: r.species });
+    }
+    return out;
+  }
+
   private startNet() {
     if (this.net) return;
     const url = mpUrl();
@@ -1142,6 +1215,24 @@ export class Game {
           this.netName = this.netNameOk;
           this.cb.onNotice("✨ That name is already taken in this sky");
           this.cb.onNameTaken();
+        },
+        onAuthOk: (name) => {
+          if (name) {
+            this.netName = name;
+            this.netNameOk = name;
+          }
+          this.cb.onAuthOk?.(name);
+        },
+        onAuthError: (code, msg) => {
+          this.cb.onAuthError?.(code, msg);
+        },
+        onAuthRequired: () => {
+          this.cb.onAuthError?.("auth-required", "Please log in to enter the sky.");
+        },
+        onLoggedOut: () => {
+          for (const id of [...this.remotes.keys()]) this.removeRemote(id);
+          this.cb.onNotice("👋 Logged out — see you in the sky soon");
+          this.cb.onLoggedOut?.();
         },
         onRename: (id, name) => this.renameRemote(id, name),
         onClose: () => {

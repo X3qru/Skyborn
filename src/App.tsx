@@ -115,6 +115,10 @@ export default function App() {
   const [dragonSkin, setDragonSkin] = useState<DragonSkinId>(loadDragonSkin);
   const [owlSkin, setOwlSkin] = useState<OwlSkinId>(loadOwlSkin);
   const [username, setUsername] = useState(loadUsername);
+  const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [account, setAccount] = useState<string | null>(null);
   const [hud, setHud] = useState(true);
   const [mapOpen, setMapOpen] = useState(false);
   const [editHud, setEditHud] = useState(false);
@@ -132,6 +136,10 @@ export default function App() {
   const editHudRef = useRef(false);
   const speciesRef = useRef<MountId>("dragon");
   const releasedAt = useRef(-1e4);
+  const usernameRef = useRef(username);
+  const passwordRef = useRef("");
+  const authModeRef = useRef<"login" | "signup">("login");
+  const soloRef = useRef(false);
 
   const applyPaused = useCallback((next: boolean) => {
     pausedRef.current = next;
@@ -140,25 +148,47 @@ export default function App() {
   }, []);
 
   const start = useCallback(() => {
-    if (nameTakenRef.current) {
-      setToast({ text: "✨ That name is already taken in this sky — choose another name", key: performance.now() });
-      return;
-    }
     const game = gameRef.current;
     if (!game) return;
-    pausedRef.current = false;
-    setPaused(false);
-    game.start();
-    if (game.netJoined()) {
+    // Already riding (logged in) or explicitly flying offline — straight in.
+    if (soloRef.current || game.netJoined()) {
+      if (nameTakenRef.current) {
+        setToast({ text: "✨ That name is already taken in this sky — choose another name", key: performance.now() });
+        return;
+      }
+      pausedRef.current = false;
+      setPaused(false);
+      game.start();
       setPhase("playing");
       return;
     }
-    // Entering the sky waits for the relay to accept our name (or fail):
-    // a duplicate name is refused at the door until a fresh one is picked.
-    // If the relay never answers (offline/solo), enter anyway after a grace wait.
+    // Online entry needs a login. Validate the form first, then fire the
+    // auth attempt and wait for the relay's verdict (auth-ok enters,
+    // auth-error shows the reason). If the relay never answers (offline),
+    // enter anyway after a grace wait, flying solo.
+    const name = usernameRef.current.trim();
+    const pass = passwordRef.current;
+    if (name.length < 3) {
+      setAuthError("Your rider name needs at least 3 characters (up to 20).");
+      return;
+    }
+    if (pass.length < 4) {
+      setAuthError(
+        authModeRef.current === "signup"
+          ? "Choose a password with at least 4 characters."
+          : "Enter your password — at least 4 characters.",
+      );
+      return;
+    }
+    pausedRef.current = false;
+    setPaused(false);
+    game.start();
     joiningRef.current = true;
     setJoining(true);
+    setAuthError(null);
     game.setPaused(true);
+    if (authModeRef.current === "signup") game.signup(name, pass);
+    else game.login(name, pass);
     window.clearTimeout(joinTimerRef.current);
     joinTimerRef.current = window.setTimeout(() => {
       if (!joiningRef.current) return;
@@ -206,6 +236,7 @@ export default function App() {
         onNameTaken: () => {
           nameTakenRef.current = true;
           setNameTaken(true);
+          setAuthError("That name is already in use in this sky — pick another name to enter.");
           if (joiningRef.current) {
             joiningRef.current = false;
             setJoining(false);
@@ -215,6 +246,7 @@ export default function App() {
         onNetAccepted: () => {
           nameTakenRef.current = false;
           setNameTaken(false);
+          setAuthError(null);
           if (joiningRef.current) {
             joiningRef.current = false;
             setJoining(false);
@@ -222,6 +254,55 @@ export default function App() {
             gameRef.current?.setPaused(false);
             setPhase("playing");
           }
+        },
+        onAuthOk: (name) => {
+          setAccount(name);
+          setUsername(name);
+          usernameRef.current = name;
+          try {
+            localStorage.setItem("skyborne_username_v1", name);
+          } catch {
+            /* ignore storage errors */
+          }
+          setAuthError(null);
+          nameTakenRef.current = false;
+          setNameTaken(false);
+          if (joiningRef.current) {
+            joiningRef.current = false;
+            setJoining(false);
+            window.clearTimeout(joinTimerRef.current);
+            gameRef.current?.setPaused(false);
+            setPhase("playing");
+          }
+        },
+        onAuthError: (code, msg) => {
+          setAuthError(msg);
+          if (code === "name-registered") {
+            authModeRef.current = "login";
+            setAuthMode("login");
+          }
+          if (code === "bad-token") setAccount(null);
+          if (joiningRef.current) {
+            joiningRef.current = false;
+            setJoining(false);
+            window.clearTimeout(joinTimerRef.current);
+          }
+        },
+        onLoggedOut: () => {
+          setAccount(null);
+          soloRef.current = false;
+          passwordRef.current = "";
+          setPassword("");
+          setAuthError(null);
+          nameTakenRef.current = false;
+          setNameTaken(false);
+          joiningRef.current = false;
+          setJoining(false);
+          window.clearTimeout(joinTimerRef.current);
+          pausedRef.current = false;
+          setPaused(false);
+          gameRef.current?.setPaused(false);
+          setPhase("title");
         },
         onMouseReleased: () => {
           releasedAt.current = performance.now();
@@ -337,8 +418,10 @@ export default function App() {
       .join("")
       .slice(0, 20);
     setUsername(clean);
+    usernameRef.current = clean;
     setNameTaken(false);
     nameTakenRef.current = false;
+    setAuthError(null);
     gameRef.current?.setNetName(clean);
     try {
       localStorage.setItem("skyborne_username_v1", clean);
@@ -346,6 +429,41 @@ export default function App() {
       // ignore storage errors
     }
   };
+  const changePassword = (v: string) => {
+    passwordRef.current = v;
+    setPassword(v);
+    setAuthError(null);
+  };
+
+  const changeAuthMode = (m: "login" | "signup") => {
+    authModeRef.current = m;
+    setAuthMode(m);
+    setAuthError(null);
+  };
+
+  const playOffline = () => {
+    soloRef.current = true;
+    setAuthError(null);
+    start();
+  };
+
+  const logout = () => {
+    gameRef.current?.logout();
+    // Optimistic local reset (the server's logged-out reply runs it again).
+    setAccount(null);
+    soloRef.current = false;
+    passwordRef.current = "";
+    setPassword("");
+    setAuthError(null);
+    joiningRef.current = false;
+    setJoining(false);
+    window.clearTimeout(joinTimerRef.current);
+    pausedRef.current = false;
+    setPaused(false);
+    gameRef.current?.setPaused(false);
+    setPhase("title");
+  };
+
   const displayName = username.trim() || "Skyfarer";
 
   const changeGriffinSkin = (id: GriffinSkinId) => {
@@ -541,6 +659,7 @@ export default function App() {
       {mapOpen && phase === "playing" && (
         <GameMap
           stats={stats}
+          getFriends={() => gameRef.current?.friendDots() ?? []}
           discoveries={discoveries}
           owlUnlocked={owlUnlocked}
           species={species}
@@ -589,10 +708,12 @@ export default function App() {
           resScale={resScale}
           onResScale={changeResScale}
           nameTaken={nameTaken}
+          account={account}
+          onLogout={logout}
         />
       )}
 
-      {phase !== "loading" && <TitleScreen onStart={start} quality={quality} onQuality={changeQuality} leaving={phase === "playing"} username={username} onUsername={changeUsername} touch={isTouch} nameTaken={nameTaken} joining={joining} resScale={resScale} onResScale={changeResScale} />}
+      {phase !== "loading" && <TitleScreen onStart={start} quality={quality} onQuality={changeQuality} leaving={phase === "playing"} username={username} onUsername={changeUsername} password={password} onPassword={changePassword} authMode={authMode} onAuthMode={changeAuthMode} authError={authError} account={account} onLogout={logout} onPlayOffline={playOffline} touch={isTouch} nameTaken={nameTaken} joining={joining} resScale={resScale} onResScale={changeResScale} />}
       <LoadingScreen progress={progress.p} label={progress.label} leaving={phase !== "loading"} />
 
       {error && (

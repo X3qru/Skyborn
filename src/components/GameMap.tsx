@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { HudStats } from "../game/game";
+import type { HudStats, MapFriend } from "../game/game";
+import { ISLANDS } from "../game/islands";
 import { BIOMES } from "../game/biomes";
 import { DRAGON_SKINS, type DragonSkinId } from "../game/dragonSkins";
 import { GRIFFIN_SKINS, type GriffinSkinId } from "../game/griffinSkins";
@@ -11,6 +12,8 @@ import { cn } from "../utils/cn";
 export type MountId = "dragon" | "griffin" | "owl";
 interface GameMapProps {
   stats: HudStats | null;
+  /** Live positions of fellow riders (polled each frame). */
+  getFriends?: () => MapFriend[];
   discoveries: DiscoveryRecord[];
   owlUnlocked: boolean;
   species: MountId;
@@ -252,6 +255,43 @@ export function GameMap(props: GameMapProps) {
           ctx.fillText(disc.title, sx + 8, sy + 4);
         }
       }
+      // floating sky isles — dashed rings in the clouds
+      ctx.strokeStyle = "rgba(125,211,252,0.85)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      for (const isl of ISLANDS) {
+        const [sx, sy] = toScreen(isl.x, isl.z);
+        const rr = Math.max(3, isl.r * scale);
+        if (sx < -rr || sy < -rr || sx > cw + rr || sy > ch + rr) continue;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      // fellow riders
+      const friends = props.getFriends?.() ?? [];
+      for (const f of friends) {
+        const [sx, sy] = toScreen(f.x, f.z);
+        if (sx < -30 || sy < -30 || sx > cw + 30 || sy > ch + 30) continue;
+        const col = f.sp === "griffin" ? "#7dd3fc" : f.sp === "owl" ? "#c4b5fd" : "#ffb02e";
+        ctx.beginPath();
+        ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(20,12,20,0.85)";
+        ctx.stroke();
+        ctx.font = `600 ${fontPx * 0.85}px Georgia, serif`;
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(24,16,8,0.55)";
+        ctx.fillText(f.name, sx + 1, sy - 11);
+        ctx.fillStyle = "rgba(255,246,220,0.95)";
+        ctx.fillText(f.name, sx, sy - 12);
+        if (stats && Math.abs(f.y - stats.py) > 80) {
+          ctx.fillStyle = "rgba(255,246,220,0.9)";
+          ctx.fillText(f.y > stats.py ? "▲" : "▼", sx, sy + 19);
+        }
+      }
       // player arrow
       if (stats) {
         const [sx, sy] = toScreen(stats.px, stats.pz);
@@ -437,7 +477,7 @@ export function GameMap(props: GameMapProps) {
             </div>
           </div>
           <div className="absolute bottom-3 right-3 hidden rounded-lg bg-black/45 px-3 py-1.5 text-[11px] text-amber-100/75 sm:block">
-            ✦ discovery · the white arrow is you
+            ✦ discovery · ◌ sky isle · ● fellow rider · the white arrow is you
           </div>
         </div>
 

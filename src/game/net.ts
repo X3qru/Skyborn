@@ -44,6 +44,14 @@ export interface NetEvents {
   onNameOk?(name: string): void;
   /** Server refused our name (already taken by another rider). */
   onNameTaken?(): void;
+  /** Login/sign-up/token accepted — we are this account now. */
+  onAuthOk?(name: string): void;
+  /** Login/sign-up/token refused (bad credentials, name registered, …). */
+  onAuthError?(code: string, msg: string): void;
+  /** Server confirmed logout (token forgotten, left the sky). */
+  onLoggedOut?(): void;
+  /** Server wants a login first (legacy hello from an old client). */
+  onAuthRequired?(): void;
   /** Another rider's name changed (re-hello with a new final name). */
   onRename?(id: string, name: string): void;
 }
@@ -103,12 +111,36 @@ export function lerpSnapshot(a: FlightSnapshot, b: FlightSnapshot, k: number): F
 
 const SEND_HZ = 12;
 
+/** Saved session token — resumes the login without re-typing the password. */
+const TOKEN_KEY = "skyborne_token";
+
+function loadToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveToken(t: string) {
+  try {
+    if (t) localStorage.setItem(TOKEN_KEY, t);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export class NetClient {
   connected = false;
   accepted = false;
+  /** Canonical account name once authenticated (null while anonymous). */
+  account: string | null = null;
   private ws: WebSocket | null = null;
   private closed = false;
   private sendT = 0;
+  /** Auth intent queued while the socket is still connecting (sent on open). */
+  private pendingAuth: string | null = null;
 
   constructor(
     private url: string,
@@ -127,7 +159,20 @@ export class NetClient {
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
-      this.sendHello();
+      if (this.pendingAuth) {
+        // an explicit login/signup typed before the socket opened wins
+        // over silently resuming a saved token
+        const msg = this.pendingAuth;
+        this.pendingAuth = null;
+        try {
+          ws.send(msg);
+        } catch {
+          /* socket died mid-send */
+        }
+      } else {
+        const tok = loadToken();
+        if (tok) this.sendAuthToken(tok);
+      }
       this.ev.onOpen();
     };
     ws.onmessage = (m) => this.handle(String(m.data));
@@ -146,14 +191,42 @@ export class NetClient {
     };
   }
 
-  private sendHello() {
+  private sendAuthToken(token: string) {
     const look = this.getLook();
-    this.raw({ t: "hello", name: this.getName(), sp: look.species, sk: look.skin });
+    this.raw({ t: "auth", token, sp: look.species, sk: look.skin });
   }
 
-  /** Re-send hello with the current name (server updates its stored roster). */
+  /** Log in with username + password (server replies auth-ok / auth-error). */
+  login(name: string, pass: string) {
+    const look = this.getLook();
+    this.sendAuth({ t: "login", name: name || this.getName(), pass, sp: look.species, sk: look.skin });
+  }
+
+  /** Create an account, then enter the sky under it. */
+  signup(name: string, pass: string) {
+    const look = this.getLook();
+    this.sendAuth({ t: "signup", name: name || this.getName(), pass, sp: look.species, sk: look.skin });
+  }
+
+  /** Send an auth message now if the socket is open; otherwise queue it for
+   *  onopen — never silently drop a login the rider just typed. */
+  private sendAuth(o: unknown) {
+    if (this.ws && this.ws.readyState === 1) this.raw(o);
+    else this.pendingAuth = JSON.stringify(o);
+  }
+
+  /** End the session: forget the token locally and leave the sky. */
+  logout() {
+    saveToken("");
+    this.account = null;
+    this.accepted = false;
+    this.pendingAuth = null;
+    this.raw({ t: "logout" });
+  }
+
+  /** Kept for API compatibility — identity is authoritative server-side now. */
   setName() {
-    if (this.connected) this.sendHello();
+    /* nothing to send: the account name comes from the server */
   }
 
   sendLook(species: Species, skin: string) {
@@ -162,7 +235,7 @@ export class NetClient {
 
   /** Throttled pose sender — call every frame with the local snapshot. */
   tick(dt: number, snap: FlightSnapshot) {
-    if (!this.connected) return;
+    if (!this.connected || !this.accepted) return;
     this.sendT -= dt;
     if (this.sendT > 0) return;
     this.sendT = 1 / SEND_HZ;
@@ -191,7 +264,17 @@ export class NetClient {
   }
 
   private handle(data: string) {
-    let m: { t?: string; id?: string; name?: string; sp?: string; s?: unknown; players?: { id: string; name: string; sp: string }[] };
+    let m: {
+      t?: string;
+      id?: string;
+      name?: string;
+      token?: string;
+      code?: string;
+      msg?: string;
+      sp?: string;
+      s?: unknown;
+      players?: { id: string; name: string; sp: string }[];
+    };
     try {
       m = JSON.parse(data) as typeof m;
     } catch {
@@ -203,8 +286,23 @@ export class NetClient {
       this.ev.onJoin(m.id, m.name ?? "Skyfarer", cleanSpecies(m.sp));
     } else if (m.t === "name-taken") {
       this.ev.onNameTaken?.();
+    } else if (m.t === "auth-ok") {
+      this.account = m.name ?? "";
+      if (m.token) saveToken(m.token);
+      this.ev.onAuthOk?.(m.name ?? "");
+    } else if (m.t === "auth-error") {
+      if (m.code === "bad-token") saveToken("");
+      this.ev.onAuthError?.(m.code ?? "auth", m.msg ?? "Login failed — please try again.");
+    } else if (m.t === "auth-required") {
+      this.ev.onAuthRequired?.();
+    } else if (m.t === "logged-out") {
+      saveToken("");
+      this.account = null;
+      this.accepted = false;
+      this.ev.onLoggedOut?.();
     } else if (m.t === "name-ok") {
       this.accepted = true;
+      if (m.name) this.account = m.name;
       this.ev.onNameOk?.(m.name ?? "");
     } else if (m.t === "rename" && m.id) {
       this.ev.onRename?.(m.id, m.name ?? "Skyfarer");

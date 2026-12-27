@@ -126,7 +126,27 @@ function Seal() {
   );
 }
 
-export function TitleScreen(props: { onStart: () => void; quality: Quality; onQuality: (q: Quality) => void; leaving: boolean; username: string; onUsername: (v: string) => void; touch: boolean; nameTaken: boolean; joining: boolean; resScale: number; onResScale: (v: number) => void }) {
+export function TitleScreen(props: {
+  onStart: () => void;
+  quality: Quality;
+  onQuality: (q: Quality) => void;
+  leaving: boolean;
+  username: string;
+  onUsername: (v: string) => void;
+  password: string;
+  onPassword: (v: string) => void;
+  authMode: "login" | "signup";
+  onAuthMode: (m: "login" | "signup") => void;
+  authError: string | null;
+  account: string | null;
+  onLogout: () => void;
+  onPlayOffline: () => void;
+  touch: boolean;
+  nameTaken: boolean;
+  joining: boolean;
+  resScale: number;
+  onResScale: (v: number) => void;
+}) {
   return (
     <div
       className={cn(
@@ -135,13 +155,13 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
       )}
     >
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#140a12]/85 via-[#140a12]/45 to-transparent" />
-      <div className="title-panel relative ml-[6vw] max-h-full max-w-md overflow-y-auto py-8 pr-4">
+      <div className="title-panel relative ml-[6vw] max-h-full max-w-md overflow-y-auto py-8 pr-4 [@media(max-height:640px)]:py-3">
         <p className="font-serif-soft text-lg italic text-amber-200/90">A dragon-rider's journey</p>
-        <h1 className="mt-1 font-display text-5xl font-black leading-none tracking-[0.12em] text-transparent sm:text-6xl bg-clip-text bg-gradient-to-b from-amber-50 via-amber-200 to-orange-400 drop-shadow-[0_4px_18px_rgba(0,0,0,0.5)]">
+        <h1 className="mt-1 font-display text-5xl font-black leading-none tracking-[0.12em] text-transparent sm:text-6xl [@media(max-height:640px)]:text-4xl bg-clip-text bg-gradient-to-b from-amber-50 via-amber-200 to-orange-400 drop-shadow-[0_4px_18px_rgba(0,0,0,0.5)]">
           SkyBorn
         </h1>
         <h2 className="mt-2 font-display text-base font-semibold tracking-[0.28em] text-amber-100/90">ABOVE THE FORGOTTEN REALM</h2>
-        <p className="mt-4 font-serif-soft text-lg leading-snug text-amber-50/80">
+        <p className="mt-4 font-serif-soft text-lg leading-snug text-amber-50/80 [@media(max-height:640px)]:hidden">
           Ride across a vast island of six wild biomes — golden valleys, emerald jungles, mossy gorges, crimson dunes, frozen tundra and peaks that
           pierce a sea of cloud. Every biome is open and every plumage is yours — and one secret mount still sleeps, waiting for a whispered word.
         </p>
@@ -152,7 +172,7 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
             ))}
           </ul>
         ) : (
-          <ul className="mt-5 space-y-1.5">
+          <ul className="mt-5 space-y-1.5 [@media(max-height:640px)]:hidden">
             {CONTROLS.map((c) => (
               <li key={c.label} className="flex items-center gap-3 text-sm text-amber-50/85">
                 <span className="flex w-36 shrink-0 gap-1">{c.keys}</span>
@@ -161,25 +181,74 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
             ))}
           </ul>
         )}
-        <p className="mt-3 text-xs text-amber-100/55">
+        <p className="mt-3 text-xs text-amber-100/55 [@media(max-height:640px)]:hidden">
           {props.touch ? "Release the pads and your dragon settles into a steady hover." : "Release every key and your dragon settles into a steady hover."}
         </p>
         <div className="mt-5">
-          <label htmlFor="skyborn-username" className="font-display text-[11px] font-bold tracking-[0.25em] text-amber-100/70">
-            YOUR NAME
-          </label>
-          <input
-            id="skyborn-username"
-            value={props.username}
-            onChange={(e) => props.onUsername(e.target.value)}
-            onKeyDown={(e) => e.stopPropagation()}
-            maxLength={20}
-            placeholder="Skyfarer"
-            autoComplete="off"
-            className="mt-1.5 w-64 rounded-full bg-white/10 px-4 py-2 text-base text-amber-50 outline-none ring-1 ring-amber-100/30 placeholder:text-amber-100/40 focus:ring-amber-200/80"
-          />
-          {props.nameTaken && (
-            <p className="mt-2 text-xs font-semibold text-red-300">✖ That name is already in use in this sky — pick another name to enter.</p>
+          {props.account ? (
+            <div>
+              <p className="font-display text-[11px] font-bold tracking-[0.25em] text-amber-100/70">RIDER ACCOUNT</p>
+              <p className="mt-1.5 text-lg text-amber-50">
+                Welcome back, <span className="font-display font-bold text-amber-200">{props.account}</span> 🐉
+              </p>
+              <button onClick={props.onLogout} className="mt-0.5 text-xs font-semibold text-red-200/80 underline-offset-2 hover:text-red-100 hover:underline">
+                Log out
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex w-64 items-center justify-between gap-2">
+                <label htmlFor="skyborn-username" className="font-display text-[11px] font-bold tracking-[0.25em] text-amber-100/70">
+                  RIDER NAME
+                </label>
+                <div className="flex rounded-full border border-amber-100/25 bg-black/40 p-0.5">
+                  {(["login", "signup"] as const).map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => props.onAuthMode(m)}
+                      className={cn(
+                        "rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider transition",
+                        props.authMode === m ? "bg-amber-300 text-stone-900" : "text-amber-100/70 hover:text-amber-50",
+                      )}
+                    >
+                      {m === "login" ? "Log in" : "Sign up"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                id="skyborn-username"
+                value={props.username}
+                onChange={(e) => props.onUsername(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                maxLength={20}
+                placeholder="Skyfarer"
+                autoComplete="username"
+                className="mt-1.5 w-64 rounded-full bg-white/10 px-4 py-2 text-base text-amber-50 outline-none ring-1 ring-amber-100/30 placeholder:text-amber-100/40 focus:ring-amber-200/80"
+              />
+              <label htmlFor="skyborn-password" className="mt-3 block font-display text-[11px] font-bold tracking-[0.25em] text-amber-100/70">
+                PASSWORD
+              </label>
+              <input
+                id="skyborn-password"
+                type="password"
+                value={props.password}
+                onChange={(e) => props.onPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") props.onStart();
+                }}
+                maxLength={72}
+                placeholder="••••••••"
+                autoComplete={props.authMode === "signup" ? "new-password" : "current-password"}
+                className="mt-1.5 w-64 rounded-full bg-white/10 px-4 py-2 text-base text-amber-50 outline-none ring-1 ring-amber-100/30 placeholder:text-amber-100/40 focus:ring-amber-200/80"
+              />
+              {(props.authError || props.nameTaken) && (
+                <p className="mt-2 max-w-64 text-xs font-semibold text-red-300">
+                  ✖ {props.authError ?? "That name is already in use in this sky — pick another name to enter."}
+                </p>
+              )}
+            </>
           )}
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-5">
@@ -192,6 +261,11 @@ export function TitleScreen(props: { onStart: () => void; quality: Quality; onQu
           </button>
           <QualityPicker value={props.quality} onChange={props.onQuality} />
         </div>
+        {!props.account && (
+          <button onClick={props.onPlayOffline} className="mt-3 text-xs font-semibold text-amber-200/70 underline-offset-2 hover:text-amber-100 hover:underline">
+            Play offline — no account needed
+          </button>
+        )}
         <div className="mt-4">
           <ResolutionSlider value={props.resScale} onChange={props.onResScale} />
         </div>
@@ -219,6 +293,8 @@ export function PauseMenu(props: {
   resScale: number;
   onResScale: (v: number) => void;
   nameTaken: boolean;
+  account: string | null;
+  onLogout: () => void;
 }) {
   const toggle = (label: string, sub: string | null, on: boolean, fn: () => void) => (
     <button onClick={fn} className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm text-amber-50/90 transition hover:bg-white/5">
@@ -238,6 +314,13 @@ export function PauseMenu(props: {
         <h3 className="text-center font-display text-lg font-bold tracking-[0.3em] text-amber-100">RESTING</h3>
         <p className="mt-0.5 text-center font-serif-soft text-sm italic text-amber-100/60">The mount waits on the wind.</p>
         <p className="mt-1.5 text-center font-display text-[11px] font-bold uppercase tracking-[0.3em] text-amber-200/85">{props.username}</p>
+        {props.account && (
+          <p className="mt-1 text-center">
+            <button onClick={props.onLogout} className="text-[11px] font-semibold text-red-200/80 underline-offset-2 hover:text-red-100 hover:underline">
+              Log out ({props.account})
+            </button>
+          </p>
+        )}
         {props.nameTaken && (
           <p className="mt-1 text-center text-[11px] font-semibold text-red-300">✖ Name taken — you're flying under your previous name</p>
         )}

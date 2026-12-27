@@ -1,7 +1,7 @@
 // Instanced vegetation: geometry + materials shared by every streamed tile.
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { SUN_GLSL } from "./atmosphere";
+import { SUN_UNIFORM } from "./atmosphere";
 import { mulberry32 } from "./noise";
 
 export function paint(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, shade?: (y: number, x: number, z: number) => number) {
@@ -275,6 +275,7 @@ export function createVegetation(
 
   const foliagePatch = (wind: number) => (shader: Shader) => {
     shader.uniforms.uTime = time;
+    shader.uniforms.uSunDir = SUN_UNIFORM;
     shader.uniforms.uWind = { value: wind };
     shader.uniforms.uOcclude = occlude;
     shader.vertexShader = shader.vertexShader
@@ -308,7 +309,7 @@ export function createVegetation(
       .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n normal = normalize(vNormal);")
       .replace(
         "#include <opaque_fragment>",
-        `vec3 sunV = normalize((viewMatrix * vec4(${SUN_GLSL}, 0.0)).xyz);
+        `vec3 sunV = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
         float back = pow(max(dot(-normalize(vViewPosition), sunV), 0.0), 3.0);
         outgoingLight += diffuseColor.rgb * vec3(1.0, 0.72, 0.42) * (back * 0.8 + 0.08);
         #include <opaque_fragment>`,
@@ -367,6 +368,7 @@ export function createVegetation(
   });
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
+    shader.uniforms.uSunDir = SUN_UNIFORM;
     shader.uniforms.uFade = grassFade;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform float uFade;")
@@ -386,7 +388,7 @@ export function createVegetation(
       .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n normal = normalize(vNormal);")
       .replace(
         "#include <opaque_fragment>",
-        `vec3 sunV = normalize((viewMatrix * vec4(${SUN_GLSL}, 0.0)).xyz);
+        `vec3 sunV = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
         float back = pow(max(dot(-normalize(vViewPosition), sunV), 0.0), 3.0);
         outgoingLight += diffuseColor.rgb * vec3(1.0, 0.75, 0.4) * (back * 0.7);
         #include <opaque_fragment>`,

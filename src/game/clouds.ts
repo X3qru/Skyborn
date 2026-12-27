@@ -1,7 +1,7 @@
 // Ray-marched volumetric cloud layer + the "weather map" that makes cloud
 // cover follow the biomes (thick banks over the peaks, scattered elsewhere).
 import * as THREE from "three";
-import { SUN_GLSL } from "./atmosphere";
+import { SUN_UNIFORM } from "./atmosphere";
 import { fbm2, smoothstep } from "./noise";
 import { biomesAt, CLOUD_BASE, CLOUD_TOP, newBiomes } from "./world";
 
@@ -83,6 +83,7 @@ export function createCloudMaterial(noise: THREE.Data3DTexture, weather: Weather
       uGrow: { value: 0.07 },
       uHaze: { value: new THREE.Color() },
       uSunColor: { value: new THREE.Color("#ffd9a8").multiplyScalar(1.25) },
+      uSunDir: SUN_UNIFORM,
       uAmbTop: { value: new THREE.Color("#c9d8f2").multiplyScalar(0.78) },
       uAmbBottom: { value: new THREE.Color("#9d93a8").multiplyScalar(0.62) },
     },
@@ -111,6 +112,7 @@ export function createCloudMaterial(noise: THREE.Data3DTexture, weather: Weather
       uniform float uGrow;
       uniform vec3 uHaze;
       uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
       uniform vec3 uAmbTop;
       uniform vec3 uAmbBottom;
       varying vec2 vUv;
@@ -170,7 +172,7 @@ export function createCloudMaterial(noise: THREE.Data3DTexture, weather: Weather
         }
         float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         float jitter = fract(ign + uFrame * 0.61803398875);
-        float cosT = dot(rd, ${SUN_GLSL});
+        float cosT = dot(rd, uSunDir);
         float phase = min(mix(hg(cosT, 0.55), hg(cosT, -0.2), 0.4), 2.6);
         float T = 1.0;
         vec3 C = vec3(0.0);
@@ -190,7 +192,7 @@ export function createCloudMaterial(noise: THREE.Data3DTexture, weather: Weather
             float ls = 10.0;
             vec3 lp = p;
             for (int j = 0; j < LIGHT_STEPS; j++) {
-              lp += ${SUN_GLSL} * ls;
+              lp += uSunDir * ls;
               od += density(lp, cov, false) * ls;
               ls *= 1.6;
             }

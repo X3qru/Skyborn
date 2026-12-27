@@ -1,5 +1,6 @@
 // Procedural landmarks, merged per tile into as few draw calls as possible.
 import * as THREE from "three";
+import { SUN_UNIFORM } from "./atmosphere";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { paint } from "./vegetation";
 import type { Structure } from "./tileGen";
@@ -219,6 +220,7 @@ export function createStructureMaterials(
   const solid = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   solid.onBeforeCompile = (shader) => {
     shader.uniforms.uNoise = { value: noise };
+    shader.uniforms.uSunDir = SUN_UNIFORM;
     shader.uniforms.uDetail = { value: detail };
     shader.uniforms.uOcclude = occlude;
     shader.vertexShader = shader.vertexShader

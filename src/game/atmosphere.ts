@@ -5,6 +5,11 @@ import { SUN_DIR } from "./world";
 
 export const SUN_GLSL = `vec3(${SUN_DIR[0].toFixed(5)}, ${SUN_DIR[1].toFixed(5)}, ${SUN_DIR[2].toFixed(5)})`;
 
+/** Shared sun-direction uniform — one object read by the sky dome, the
+ *  atmosphere fog, water, clouds and every patched material, so the sun
+ *  can arc across the sky by updating a single .value per frame. */
+export const SUN_UNIFORM = { value: new THREE.Vector3(...SUN_DIR) };
+
 export const ATMOSPHERE_GLSL = /* glsl */ `
 vec3 applyAtmosphere(vec3 color, vec3 offset, vec3 haze) {
   float dist = length(offset);
@@ -17,7 +22,7 @@ vec3 applyAtmosphere(vec3 color, vec3 offset, vec3 haze) {
   float od = dist * (0.00007 + 0.00040 * max(integral, 0.0));
   float f = 1.0 - exp(-od);
   f = max(f, smoothstep(3500.0, 4900.0, dist));
-  float sunAmt = pow(max(dot(dir, ${SUN_GLSL}), 0.0), 4.0);
+  float sunAmt = pow(max(dot(dir, uSunDir), 0.0), 4.0);
   vec3 fogCol = mix(haze, vec3(1.25, 0.78, 0.40), sunAmt * 0.65);
   return mix(color, fogCol, clamp(f, 0.0, 1.0));
 }
@@ -41,6 +46,7 @@ export function installAtmosphere() {
   THREE.ShaderChunk.fog_pars_fragment = `
 #ifdef USE_FOG
   uniform vec3 fogColor;
+  uniform vec3 uSunDir;
   varying vec3 vFogOffset;
   ${ATMOSPHERE_GLSL}
 #endif
@@ -50,6 +56,17 @@ export function installAtmosphere() {
   gl_FragColor.rgb = applyAtmosphere(gl_FragColor.rgb, vFogOffset, fogColor);
 #endif
 `;
+  // Feed the shared sun uniform into every built-in material that goes
+  // through the fog chunks. Materials with their own onBeforeCompile
+  // hook register it themselves (terrain/vegetation/structures/etc.).
+  const proto = THREE.Material.prototype as unknown as {
+    onBeforeCompile: (shader: { uniforms: Record<string, unknown> }) => void;
+  };
+  const prev = proto.onBeforeCompile;
+  proto.onBeforeCompile = (shader) => {
+    shader.uniforms.uSunDir = SUN_UNIFORM;
+    prev?.(shader);
+  };
 }
 
 export function createSky(noise: THREE.Texture, haze: THREE.Color) {
@@ -60,6 +77,7 @@ export function createSky(noise: THREE.Texture, haze: THREE.Color) {
     uAlt: { value: 0 },
     uDay: { value: 1 },
     uNight: { value: 0 },
+    uSunDir: SUN_UNIFORM,
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -80,11 +98,12 @@ export function createSky(noise: THREE.Texture, haze: THREE.Color) {
       uniform float uAlt;
       uniform float uDay;
       uniform float uNight;
+      uniform vec3 uSunDir;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
         float y = d.y;
-        float s = max(dot(d, ${SUN_GLSL}), 0.0);
+        float s = max(dot(d, uSunDir), 0.0);
         vec3 zenith = mix(SRGB(0.24, 0.45, 0.76), SRGB(0.26, 0.47, 0.82), uAlt);
         vec3 mid = mix(SRGB(0.55, 0.71, 0.89), SRGB(0.70, 0.76, 0.88), uAlt);
         vec3 horizon = mix(uHaze, SRGB(1.0, 0.82, 0.54) * 1.08, uAlt * 0.75);
@@ -103,7 +122,7 @@ export function createSky(noise: THREE.Texture, haze: THREE.Color) {
         }
         // Night: deep blue gradient, the sun disc fades and a pale moon takes its place.
         vec3 nightCol = mix(vec3(0.010, 0.018, 0.045), vec3(0.018, 0.042, 0.105), smoothstep(-0.05, 0.55, y));
-        float m = max(dot(d, -${SUN_GLSL}), 0.0);
+        float m = max(dot(d, -uSunDir), 0.0);
         nightCol += vec3(0.72, 0.80, 1.0) * (pow(m, 800.0) * 1.1 + pow(m, 48.0) * 0.10);
         col = mix(col, nightCol, uNight * 0.94);
         col *= mix(0.55, 1.0, uDay);

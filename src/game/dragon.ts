@@ -1,6 +1,7 @@
 // Fully procedural, animated Eastern dragon with rider.
 // Local space: +Z forward, +Y up, +X is the dragon's left.
 import * as THREE from "three";
+import { SUN_UNIFORM } from "./atmosphere";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Flight, Spring } from "./flight";
 import type { DragonSkin } from "./dragonSkins";
@@ -54,6 +55,7 @@ function rim<T extends THREE.Material>(mat: T, color: string, strength: number, 
   mat.userData.uRimStrength = strength;
   mat.onBeforeCompile = (shader: Shader) => {
     shader.uniforms.uRim = rimUniform;
+    shader.uniforms.uSunDir = SUN_UNIFORM;
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform vec3 uRim;")
       .replace(
@@ -996,6 +998,7 @@ export class Dragon {
     const wingBacklight = { value: new THREE.Color(...(griffin ? initG.wingBacklight : [1.0, 0.78, 0.45])) };
     wingMat.onBeforeCompile = (shader) => {
       shader.uniforms.uBack = wingBacklight;
+      shader.uniforms.uSunDir = SUN_UNIFORM;
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", "#include <common>\nuniform vec3 uBack;")
         .replace(

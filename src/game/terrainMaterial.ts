@@ -2,12 +2,14 @@
 // Valley, Mossy Canyon, High Peaks, Emerald Jungle, Crimson Dunes, Frozen
 // Tundra), strata cliffs, snow, wet shores, baked sun shadows, cloud shadows.
 import * as THREE from "three";
+import { SUN_UNIFORM } from "./atmosphere";
 
 export function createTerrainMaterial(noise: THREE.Texture, time: { value: number }) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNoise = { value: noise };
     shader.uniforms.uTime = time;
+    shader.uniforms.uSunDir = SUN_UNIFORM;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",

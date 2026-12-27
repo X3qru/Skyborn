@@ -1,6 +1,6 @@
 // Reflective water plane with a real planar reflection pass.
 import * as THREE from "three";
-import { SUN_GLSL } from "./atmosphere";
+import { SUN_UNIFORM } from "./atmosphere";
 
 export class Water {
   readonly mesh: THREE.Mesh;
@@ -30,6 +30,7 @@ export class Water {
       uShallow: { value: new THREE.Color("#1d7d78") },
       uSky: { value: new THREE.Color("#a8bfd8") },
       uRefl: { value: 1 },
+      uSunDir: SUN_UNIFORM,
     });
     const mat = new THREE.ShaderMaterial({
       fog: true,
@@ -79,7 +80,7 @@ export class Water {
           vec3 water = mix(uDeep, uShallow, clamp(body * 0.7 + (1.0 - ndv) * 0.2, 0.0, 1.0));
           vec3 col = mix(water, refl * vec3(0.92, 0.96, 1.0), clamp(fres * 1.2 + 0.3, 0.0, 0.94));
           vec3 R = reflect(-V, N);
-          float s = max(dot(R, ${SUN_GLSL}), 0.0);
+          float s = max(dot(R, uSunDir), 0.0);
           float sparkle = smoothstep(0.55, 0.85, texture2D(uNoise, p * 0.11 + uTime * 0.03).a);
           col += vec3(1.0, 0.72, 0.4) * (pow(s, 700.0) * 10.0 + pow(s, 90.0) * sparkle * 2.2 + pow(s, 24.0) * 0.08);
           gl_FragColor = vec4(col, 1.0);

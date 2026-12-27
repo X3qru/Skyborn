@@ -7,6 +7,7 @@ import * as THREE from "three";
 import type { Controls, Input } from "./input";
 import { clamp, lerp, smoothstep } from "./noise";
 import { forestDensity, heightAt, newBiomes, SPAWN, WORLD_RADIUS } from "./world";
+import { islandConePush, islandGroundAt, updraftLiftAt } from "./islands";
 
 /** Unconditionally stable damped spring (implicit integration). */
 export class Spring {
@@ -269,6 +270,9 @@ export class Flight {
   }
 
   private landable(x: number, z: number, open: boolean, allowWater: boolean) {
+    // a floating isle's flat top is a fine landing field at its own level
+    const iy = islandGroundAt(x, z);
+    if (iy > -Infinity && Math.abs(this.pos.y - iy) < 140) return true;
     const h = heightAt(x, z, this.biomes);
     // Open water is always landable (splash-down into duck-style swimming!)
     if (h < -0.7) return allowWater;
@@ -282,6 +286,13 @@ export class Flight {
 
   private findSpot() {
     const hereH = heightAt(this.pos.x, this.pos.z);
+    // hovering low over a floating isle: land right here on its grassy top
+    const islHere = islandGroundAt(this.pos.x, this.pos.z);
+    if (islHere > -Infinity && this.pos.y > islHere - 4 && this.pos.y - islHere < 70 && this.speed < 30) {
+      const drift = Math.min(this.speed * 0.6, 10);
+      this.spot.set(this.pos.x + Math.sin(this.pathYaw) * drift, this.pos.z + Math.cos(this.pathYaw) * drift);
+      return true;
+    }
     const h = Math.max(0, this.pos.y - Math.max(0, hereH));
     // If hovering/slow right above open water, land directly onto the water below!
     if (hereH < -0.8 && this.speed < 18) {
@@ -372,7 +383,8 @@ export class Flight {
       if (this.timer > this.prep + 0.95) this.state = "air";
     }
 
-    const groundH = heightAt(this.pos.x, this.pos.z);
+    const islAt = islandGroundAt(this.pos.x, this.pos.z);
+    const groundH = Math.max(heightAt(this.pos.x, this.pos.z), islAt > -Infinity && this.pos.y >= islAt - 8 ? islAt : -Infinity);
     const overWater = groundH < -0.5;
     const surface = Math.max(groundH, 0);
     const landHeight = overWater ? FLOAT_Y : STAND;
@@ -463,7 +475,11 @@ export class Flight {
     // --- Full-body anatomical clearance: sample ground at head, chest, tail & both wingtips ---
     const sy = Math.sin(this.yaw);
     const cy = Math.cos(this.yaw);
-    const surfAt = (x: number, z: number) => Math.max(heightAt(x, z), 0);
+    const surfAt = (x: number, z: number) => {
+      const t = Math.max(heightAt(x, z), 0);
+      const iy = islandGroundAt(x, z);
+      return iy > -Infinity && this.pos.y >= iy - 8 ? Math.max(t, iy) : t;
+    };
     const midSurf = surfAt(this.pos.x + sy * 4.8, this.pos.z + cy * 4.8);
     const headSurf = surfAt(this.pos.x + sy * 9.5, this.pos.z + cy * 9.5);
     const tailSurf = surfAt(this.pos.x - sy * 11.0, this.pos.z - cy * 11.0);
@@ -542,6 +558,8 @@ export class Flight {
       vy = Math.max(vy, -(this.pos.y - skimFloor) * 7.0);
     }
     if (landing) vy = Math.max(vy, -(alt - landHeight) * 5.2);
+    // thermal columns under the floating isles carry riders up to them
+    if (!landing) vy += updraftLiftAt(this.pos.x, this.pos.y, this.pos.z);
     if (this.pos.y > 1050) vy = Math.min(vy, (1100 - this.pos.y) * 0.5);
 
     const cp = Math.cos(this.pathPitch) * this.speed;
@@ -579,7 +597,8 @@ export class Flight {
     }
     const y0 = this.pos.y;
     this.pos.y += vy * dt;
-    const ground2 = heightAt(this.pos.x, this.pos.z);
+    const islAt2 = islandGroundAt(this.pos.x, this.pos.z);
+    const ground2 = Math.max(heightAt(this.pos.x, this.pos.z), islAt2 > -Infinity && this.pos.y >= islAt2 - 8 ? islAt2 : -Infinity);
     const surf2 = Math.max(ground2, 0);
     const headSurf2 = surfAt(this.pos.x + sy * 9.5, this.pos.z + cy * 9.5);
     // Guarantee BOTH belly and head remain above terrain/water
@@ -597,6 +616,13 @@ export class Flight {
     if (landing && this.pos.y <= surf2 + (ground2 < -0.5 ? FLOAT_Y : STAND) + 0.14) {
       if (ground2 < -0.5) this.touchWater(vy);
       else this.touchDown(vy);
+    }
+    // never clip through a floating isle's rock cone from underneath
+    const conePush = islandConePush(this.pos.x, this.pos.y, this.pos.z);
+    if (conePush) {
+      this.pos.x = conePush.x;
+      this.pos.z = conePush.z;
+      this.speed *= Math.exp(-1.8 * dt);
     }
 
     // animation drivers
@@ -654,9 +680,13 @@ export class Flight {
     const sx = Math.sin(this.pathYaw);
     const sz = Math.cos(this.pathYaw);
 
+    // standing on a floating isle: its flat top is the ground (probes too)
+    const islHere = islandGroundAt(this.pos.x, this.pos.z);
+    const onIsl = islHere > -Infinity && this.pos.y >= islHere - 2 && this.pos.y <= islHere + 16;
+    const gAt = (x: number, z: number) => (onIsl ? islHere : heightAt(x, z));
     // Measure slope ahead so the mount can climb steep hills & canyon walls smoothly
-    const hf0 = heightAt(this.pos.x + sx * 4.5, this.pos.z + sz * 4.5);
-    const hb0 = heightAt(this.pos.x - sx * 4.5, this.pos.z - sz * 4.5);
+    const hf0 = gAt(this.pos.x + sx * 4.5, this.pos.z + sz * 4.5);
+    const hb0 = gAt(this.pos.x - sx * 4.5, this.pos.z - sz * 4.5);
     const rawSlope = Math.atan2(hf0 - hb0, 9);
     const moveDir = c.pitch < 0 ? -1 : 1;
     const uphill = Math.max(0, rawSlope * moveDir);
@@ -675,7 +705,7 @@ export class Flight {
     this.pos.x += sx * this.speed * cosSlope * dt;
     this.pos.z += sz * this.speed * cosSlope * dt;
 
-    const hNow = heightAt(this.pos.x, this.pos.z);
+    const hNow = gAt(this.pos.x, this.pos.z);
     // Wade smoothly into deep water -> switch seamlessly to duck-style swimming!
     if (!preparing && hNow < -0.65) {
       this.state = "swim";
@@ -684,10 +714,10 @@ export class Flight {
       return;
     }
 
-    const hf = heightAt(this.pos.x + sx * 4.5, this.pos.z + sz * 4.5);
-    const hb = heightAt(this.pos.x - sx * 4.5, this.pos.z - sz * 4.5);
-    const hl = heightAt(this.pos.x + sz * 2.5, this.pos.z - sx * 2.5);
-    const hr = heightAt(this.pos.x - sz * 2.5, this.pos.z + sx * 2.5);
+    const hf = gAt(this.pos.x + sx * 4.5, this.pos.z + sz * 4.5);
+    const hb = gAt(this.pos.x - sx * 4.5, this.pos.z - sz * 4.5);
+    const hl = gAt(this.pos.x + sz * 2.5, this.pos.z - sx * 2.5);
+    const hr = gAt(this.pos.x - sz * 2.5, this.pos.z + sx * 2.5);
     const slopePitch = clamp(Math.atan2(hf - hb, 9), -1.12, 1.12);
     const slopeRoll = clamp(Math.atan2(hl - hr, 5), -0.52, 0.52);
     this.groundPitch = this.gPitchS.to(slopePitch, 7.5, dt);
