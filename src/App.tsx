@@ -3,8 +3,8 @@ import { GameMap, type MountId } from "./components/GameMap";
 import { Hud, type HudLayout } from "./components/Hud";
 import { BIOMES } from "./game/biomes";
 import { LoadingScreen, PauseMenu, TitleScreen } from "./components/Screens";
-import { TouchControls } from "./components/TouchControls";
-import { Game, type HudStats, type Quality } from "./game/game";
+import { TouchControls, type TouchStyle } from "./components/TouchControls";
+import { Game, type HudStats, type MapFriend, type Quality } from "./game/game";
 import type { Species } from "./game/dragon";
 import { DRAGON_SKINS, type DragonSkinId } from "./game/dragonSkins";
 import { GRIFFIN_SKINS, type GriffinSkinId } from "./game/griffinSkins";
@@ -109,6 +109,40 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [invert, setInvert] = useState(false);
   const [mouseControls, setMouseControls] = useState(loadMouseControls);
+  const [touchStyle, setTouchStyle] = useState<TouchStyle>(() => {
+    try {
+      const v = localStorage.getItem("skyborne_control_style");
+      return v === "arrows" || v === "off" ? v : "joystick";
+    } catch {
+      return "joystick";
+    }
+  });
+  const changeTouchStyle = (s: TouchStyle) => {
+    setTouchStyle(s);
+    try {
+      localStorage.setItem("skyborne_control_style", s);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const [minimapOn, setMinimapOn] = useState(() => {
+    try {
+      return localStorage.getItem("skyborne_minimap") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleMinimap = () =>
+    setMinimapOn((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("skyborne_minimap", next ? "1" : "0");
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  const [friends, setFriends] = useState<MapFriend[]>([]);
   const [showHelp, setShowHelp] = useState(true);
   const [species, setSpecies] = useState<MountId>("dragon");
   const [griffinSkin, setGriffinSkin] = useState<GriffinSkinId>(loadGriffinSkin);
@@ -211,6 +245,7 @@ export default function App() {
         },
         onStats: (s) => {
           setStats(s);
+          setFriends(gameRef.current?.friendDots() ?? []);
         },
         onRegion: (id) => {
           setBanner({ id, key: performance.now() });
@@ -602,6 +637,8 @@ export default function App() {
       {phase === "playing" && hud && (
         <Hud
           stats={stats}
+          friends={friends}
+          minimapOn={minimapOn}
           showHelp={showHelp}
           muted={muted}
           onPause={togglePause}
@@ -672,8 +709,9 @@ export default function App() {
         />
       )}
 
-      {phase === "playing" && isTouch && !mapOpen && (!paused || editHud) && (
+      {phase === "playing" && isTouch && touchStyle !== "off" && !mapOpen && (!paused || editHud) && (
         <TouchControls
+          style={touchStyle}
           edit={editHud}
           onDoneEdit={exitEditHud}
           onKey={(k, d) => gameRef.current?.input?.setVirtual(k, d)}
@@ -710,6 +748,10 @@ export default function App() {
           nameTaken={nameTaken}
           account={account}
           onLogout={logout}
+          touchStyle={touchStyle}
+          onTouchStyle={changeTouchStyle}
+          minimap={minimapOn}
+          onMinimap={toggleMinimap}
         />
       )}
 

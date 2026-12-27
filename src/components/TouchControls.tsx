@@ -8,6 +8,7 @@ interface ClusterPos {
 }
 
 const STORE_KEY = "skyborne_touch_layout_v1";
+const SCALE_STEPS = [0.8, 0.9, 1, 1.15, 1.3];
 const DEFAULTS: Record<"stick" | "btns", ClusterPos> = {
   stick: { x: 0.13, y: 0.8 },
   btns: { x: 0.87, y: 0.8 },
@@ -33,16 +34,20 @@ function loadPos(): Record<"stick" | "btns", ClusterPos> {
   return { stick: { ...DEFAULTS.stick }, btns: { ...DEFAULTS.btns } };
 }
 
+export type TouchStyle = "joystick" | "arrows" | "off";
+
 export function TouchControls({
   onKey,
   onAxis,
   onLand,
+  style = "joystick",
   edit = false,
   onDoneEdit,
 }: {
   onKey: (k: VirtualKey, down: boolean) => void;
   onAxis: (steer: number, climb: number) => void;
   onLand: () => void;
+  style?: TouchStyle;
   edit?: boolean;
   onDoneEdit?: () => void;
 }) {
@@ -52,9 +57,52 @@ export function TouchControls({
   const [pos, setPos] = useState<Record<"stick" | "btns", ClusterPos>>(loadPos);
   const posRef = useRef(pos);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [scaleIdx, setScaleIdx] = useState(() => {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      const saved = raw ? (JSON.parse(raw) as { scale?: number }).scale : undefined;
+      if (typeof saved === "number") {
+        let best = 2;
+        for (let i = 0; i < SCALE_STEPS.length; i++) {
+          if (Math.abs(SCALE_STEPS[i] - saved) < Math.abs(SCALE_STEPS[best] - saved)) best = i;
+        }
+        return best;
+      }
+    } catch {
+      /* storage unavailable */
+    }
+    return 2;
+  });
+  const scaleIdxRef = useRef(scaleIdx);
+  const stepScale = (d: number) => {
+    const next = Math.max(0, Math.min(SCALE_STEPS.length - 1, scaleIdxRef.current + d));
+    scaleIdxRef.current = next;
+    setScaleIdx(next);
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ ...posRef.current, scale: SCALE_STEPS[next] }));
+    } catch {
+      /* ignore storage errors */
+    }
+  };
   const stickBaseRef = useRef<HTMLDivElement>(null);
   const stickPointer = useRef<number | null>(null);
   const dragRef = useRef<{ id: "stick" | "btns"; pointerId: number; dx: number; dy: number } | null>(null);
+  const arrowHeld = useRef(new Set<"up" | "down" | "left" | "right">());
+  const applyArrows = () => {
+    const h = arrowHeld.current;
+    onAxis(
+      (h.has("left") ? 1 : 0) + (h.has("right") ? -1 : 0),
+      (h.has("up") ? 1 : 0) + (h.has("down") ? -1 : 0),
+    );
+  };
+  useEffect(() => {
+    // switching scheme mid-hold must never leave a stuck axis behind
+    arrowHeld.current.clear();
+    stickPointer.current = null;
+    setKnob({ x: 0, y: 0 });
+    onAxis(0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [style]);
 
   useEffect(() => {
     return () => {
@@ -133,7 +181,7 @@ export function TouchControls({
     if (!d || d.pointerId !== e.pointerId) return;
     dragRef.current = null;
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(posRef.current));
+      localStorage.setItem(STORE_KEY, JSON.stringify({ ...posRef.current, scale: SCALE_STEPS[scaleIdxRef.current] }));
     } catch {
       /* ignore storage errors */
     }
@@ -142,6 +190,8 @@ export function TouchControls({
     const d = { stick: { ...DEFAULTS.stick }, btns: { ...DEFAULTS.btns } };
     posRef.current = d;
     setPos(d);
+    scaleIdxRef.current = 2;
+    setScaleIdx(2);
     try {
       localStorage.removeItem(STORE_KEY);
     } catch {
@@ -174,10 +224,45 @@ export function TouchControls({
     </button>
   );
 
+  const arrowBtn = (dir: "up" | "down" | "left" | "right", glyph: string, pos: string) => (
+    <button
+      className={cn(
+        "absolute flex h-12 w-12 touch-none select-none items-center justify-center rounded-full border border-amber-100/35 bg-black/40 text-base text-amber-50 backdrop-blur active:bg-amber-300/45 sm:h-14 sm:w-14",
+        edit && "opacity-70",
+        pos,
+      )}
+      onPointerDown={(e) => {
+        if (edit) return;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          /* synthetic pointer — the press still counts */
+        }
+        arrowHeld.current.add(dir);
+        applyArrows();
+      }}
+      onPointerUp={() => {
+        arrowHeld.current.delete(dir);
+        applyArrows();
+      }}
+      onPointerCancel={() => {
+        arrowHeld.current.delete(dir);
+        applyArrows();
+      }}
+      onLostPointerCapture={() => {
+        arrowHeld.current.delete(dir);
+        applyArrows();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {glyph}
+    </button>
+  );
+
   const clusterStyle = (id: "stick" | "btns"): React.CSSProperties => ({
     left: `${pos[id].x * 100}%`,
     top: `${pos[id].y * 100}%`,
-    transform: "translate(-50%, -50%)",
+    transform: `translate(-50%, -50%) scale(${SCALE_STEPS[scaleIdx]})`,
   });
 
   return (
@@ -186,6 +271,12 @@ export function TouchControls({
         <div className="pointer-events-auto absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2">
           <span className="rounded-full bg-black/60 px-3 py-1.5 text-[11px] font-semibold text-amber-100/90 backdrop-blur">
             Drag the joystick &amp; buttons to place them
+          </span>
+          <span className="flex items-center gap-1 rounded-full bg-black/60 px-2 py-1 text-[11px] font-semibold text-amber-100/90 backdrop-blur">
+            Size
+            <button onClick={() => stepScale(-1)} className="px-1.5 font-bold hover:text-amber-300">A−</button>
+            <span className="w-9 text-center tabular-nums">{Math.round(SCALE_STEPS[scaleIdx] * 100)}%</span>
+            <button onClick={() => stepScale(1)} className="px-1.5 font-bold hover:text-amber-300">A+</button>
           </span>
           <button
             onClick={resetLayout}
@@ -202,7 +293,7 @@ export function TouchControls({
         </div>
       )}
 
-      {/* joystick (steer + climb), bottom-left cluster */}
+      {/* steering cluster (joystick or arrow pad), bottom-left */}
       <div
         className={cn("pointer-events-auto absolute touch-none", edit && "cursor-grab active:cursor-grabbing")}
         style={clusterStyle("stick")}
@@ -211,7 +302,20 @@ export function TouchControls({
         onPointerUp={clusterUp}
         onPointerCancel={clusterUp}
       >
-        <div
+        {style === "arrows" ? (
+          <div
+            className={cn(
+              "relative h-32 w-32 touch-none select-none rounded-full border border-amber-100/35 bg-black/30 backdrop-blur sm:h-36 sm:w-36",
+              edit && "outline-2 outline-dashed outline-amber-300/80 outline-offset-4",
+            )}
+          >
+            {arrowBtn("up", "\u25b2", "left-1/2 top-1 -translate-x-1/2")}
+            {arrowBtn("down", "\u25bc", "bottom-1 left-1/2 -translate-x-1/2")}
+            {arrowBtn("left", "\u25c0", "left-1 top-1/2 -translate-y-1/2")}
+            {arrowBtn("right", "\u25b6", "right-1 top-1/2 -translate-y-1/2")}
+          </div>
+        ) : style === "joystick" ? (
+          <div
           ref={stickBaseRef}
           className={cn(
             "relative h-32 w-32 touch-none select-none rounded-full border border-amber-100/35 bg-black/30 backdrop-blur sm:h-36 sm:w-36",
@@ -240,6 +344,7 @@ export function TouchControls({
             style={{ transform: `translate(calc(-50% + ${knob.x}px), calc(-50% + ${knob.y}px))` }}
           />
         </div>
+        ) : null}
       </div>
 
       {/* action buttons cluster */}

@@ -1,8 +1,9 @@
 // North-up biome map, refreshed a few rows per frame.
 import { biomesAt, heightAt, newBiomes } from "./world";
+import { ISLANDS } from "./islands";
 
-const RES = 72;
-const SPAN = 5600;
+const RES = 144;
+const SPAN = 4200;
 
 export class Minimap {
   private back = document.createElement("canvas");
@@ -29,29 +30,45 @@ export class Minimap {
       this.cx = x;
       this.cz = z;
     }
-    const rows = this.ready ? 2 : 12;
+    const rows = this.ready ? 4 : 24;
+    const cell = SPAN / RES;
     for (let k = 0; k < rows && this.row < RES; k++, this.row++) {
       const j = this.row;
-      // screen up is +z (north), screen right is -x (east)
       const wz = this.cz + (0.5 - (j + 0.5) / RES) * SPAN;
       for (let i = 0; i < RES; i++) {
         const wx = this.cx + (0.5 - (i + 0.5) / RES) * SPAN;
-        const h = heightAt(wx, wz, this.biomes);
-        const b = biomesAt(wx, wz, this.biomes);
-        let r = 226 * b.v + 45 * b.c + 176 * b.p;
-        let g = 160 * b.v + 122 * b.c + 186 * b.p;
-        let bl = 56 * b.v + 112 * b.c + 214 * b.p;
-        if (h < 0) [r, g, bl] = [84, 150, 196];
-        else {
-          const s = 0.72 + Math.min(0.55, h / (b.p > 0.5 ? 520 : 260));
-          r *= s;
-          g *= s;
-          bl *= s;
+        // 2x2 supersampling: one sample per 78 m cell used to speckle the
+        // chart with stray blue water dots — averaging smooths the coasts.
+        let r = 0, g = 0, bl = 0;
+        for (const ox of [-0.25, 0.25]) {
+          for (const oz of [-0.25, 0.25]) {
+            const sx = wx + ox * cell;
+            const sz = wz + oz * cell;
+            const h = heightAt(sx, sz, this.biomes);
+            const b = biomesAt(sx, sz, this.biomes);
+            let pr = 226 * b.v + 45 * b.c + 176 * b.p;
+            let pg = 160 * b.v + 122 * b.c + 186 * b.p;
+            let pb = 56 * b.v + 112 * b.c + 214 * b.p;
+            if (h < 0) {
+              const d = Math.min(1, -h / 12);
+              pr = 126 + (52 - 126) * d;
+              pg = 184 + (110 - 184) * d;
+              pb = 214 + (168 - 214) * d;
+            } else {
+              const sh = 0.72 + Math.min(0.55, h / (b.p > 0.5 ? 520 : 260));
+              pr *= sh;
+              pg *= sh;
+              pb *= sh;
+            }
+            r += pr;
+            g += pg;
+            bl += pb;
+          }
         }
         const o = (j * RES + i) * 4;
-        this.img.data[o] = r;
-        this.img.data[o + 1] = g;
-        this.img.data[o + 2] = bl;
+        this.img.data[o] = r / 4;
+        this.img.data[o + 1] = g / 4;
+        this.img.data[o + 2] = bl / 4;
         this.img.data[o + 3] = 255;
       }
     }
@@ -66,7 +83,7 @@ export class Minimap {
     }
   }
 
-  draw(canvas: HTMLCanvasElement, x: number, z: number, yaw: number, target?: { x: number; z: number } | null) {
+  draw(canvas: HTMLCanvasElement, x: number, z: number, yaw: number, target?: { x: number; z: number } | null, friends?: { x: number; z: number; sp: string }[]) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const S = canvas.width;
@@ -100,6 +117,37 @@ export class Minimap {
         ctx.fillRect(-pr / 1.4, -pr / 1.4, pr * 1.42, pr * 1.42);
         ctx.strokeRect(-pr / 1.4, -pr / 1.4, pr * 1.42, pr * 1.42);
         ctx.restore();
+      }
+    }
+    // floating isles (dashed rings) + fellow riders (species dots)
+    {
+      const mPerPx = SPAN / (S * 1.3);
+      ctx.strokeStyle = "rgba(125,211,252,0.8)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      for (const isl of ISLANDS) {
+        const ix = S / 2 - (isl.x - x) / mPerPx;
+        const iy = S / 2 - (isl.z - z) / mPerPx;
+        const ir = Math.max(2, isl.r / mPerPx);
+        if (ix < -ir || iy < -ir || ix > S + ir || iy > S + ir) continue;
+        ctx.beginPath();
+        ctx.arc(ix, iy, ir, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      if (friends) {
+        for (const f of friends) {
+          const fx = S / 2 - (f.x - x) / mPerPx;
+          const fy = S / 2 - (f.z - z) / mPerPx;
+          if (fx < 3 || fy < 3 || fx > S - 3 || fy > S - 3) continue;
+          ctx.beginPath();
+          ctx.arc(fx, fy, Math.max(3, S * 0.032), 0, Math.PI * 2);
+          ctx.fillStyle = f.sp === "griffin" ? "#7dd3fc" : f.sp === "owl" ? "#c4b5fd" : "#ffb02e";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255,255,255,0.9)";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
       }
     }
     ctx.translate(S / 2, S / 2);

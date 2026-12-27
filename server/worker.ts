@@ -146,7 +146,7 @@ export class Room {
   async webSocketMessage(ws: WebSocket, raw: ArrayBuffer | string) {
     const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
     if (text.length > MAX_MSG_BYTES) return;
-    let m: { t?: string; name?: string; pass?: string; token?: string; sp?: string; sk?: string; s?: unknown };
+    let m: { t?: string; name?: string; pass?: string; token?: string; sp?: string; sk?: string; s?: unknown; n?: number };
     try {
       m = JSON.parse(text) as typeof m;
     } catch {
@@ -158,6 +158,11 @@ export class Room {
     if (m.t === "hello") {
       // Legacy name-only entry is retired: riders now sign up / log in.
       this.send(ws, { t: "auth-required" });
+      return;
+    }
+
+    if (m.t === "ping") {
+      this.send(ws, { t: "pong", n: m.n });
       return;
     }
 

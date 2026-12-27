@@ -197,6 +197,8 @@ export interface HudStats {
   biome: number;
   mode: "Hovering" | "Flying" | "Sprinting" | "Gliding" | "Diving" | "Climbing" | "Descending" | "Landing" | "Taking off" | "Standing" | "Walking" | "Running" | "Swimming";
   aboveClouds: boolean;
+  /** Relay round-trip latency in ms (-1 = offline/unknown). */
+  ping: number;
   fps: number;
   timeLabel: string;
   clock: string;
@@ -610,7 +612,7 @@ export class Game {
     // Resolution = slider x adaptive dip; phones also get a hard pixel cap
     // so a high-density panel cannot bury a weak GPU.
     const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-    const hardCap = coarse ? 2.4e6 : Number.POSITIVE_INFINITY;
+    const hardCap = coarse ? 1.6e6 : Number.POSITIVE_INFINITY;
     let dpr = Math.min(window.devicePixelRatio || 1, q.dpr) * this.userScale * this.resScale;
     dpr = Math.min(dpr, Math.sqrt(Math.min(q.maxPixels, hardCap) / Math.max(1, w * h)));
     this.renderer.setPixelRatio(dpr);
@@ -855,6 +857,7 @@ export class Game {
         mode,
         aboveClouds: f.pos.y > CLOUD_TOP,
         fps: this.fps,
+        ping: this.net?.pingMs ?? -1,
         timeLabel: this.day.label,
         clock: this.day.clock,
         weather: this.weatherKind,
@@ -1350,7 +1353,7 @@ export class Game {
   private updateRemotes(dt: number) {
     if (this.remotes.size === 0) return;
     const now = performance.now();
-    const renderT = now - 150;
+    const renderT = now - 120;
     for (const r of this.remotes.values()) {
       while (r.snaps.length > 2 && r.snaps[1].t <= renderT) r.snaps.shift();
       const last = r.snaps[r.snaps.length - 1];

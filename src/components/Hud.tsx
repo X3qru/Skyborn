@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import type { HudStats } from "../game/game";
+import type { HudStats, MapFriend } from "../game/game";
+import { MinimapView } from "./MinimapView";
 import { BIOMES } from "../game/biomes";
 import { cn } from "../utils/cn";
 import { CONTROLS } from "./Screens";
@@ -46,8 +47,12 @@ function Slot(props: {
     if (!props.editMode) return;
     e.preventDefault();
     props.onSelect(props.id);
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     drag.current = { x: e.clientX, y: e.clientY, dx: st.dx, dy: st.dy };
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic pointer — dragging still tracks moves over the slot */
+    }
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
@@ -134,6 +139,8 @@ export function Hud(props: {
   onHelp: () => void;
   onPhoto: () => void;
   onMap: () => void;
+  friends: MapFriend[];
+  minimapOn: boolean;
   species: "dragon" | "griffin" | "owl";
   onSpecies: () => void;
   touch: boolean;
@@ -184,22 +191,58 @@ export function Hud(props: {
         <div className="hidden origin-top scale-[0.8] min-[540px]:block min-[1024px]:scale-100"><Compass stats={s} /></div>
       </Slot>
 
-      {/* icon buttons */}
-      <Slot id="buttons" {...slotProps} origin="top right" style={{ right: 12, top: 12 }} selected={selected === "buttons"}>
-        <div className={cn("pointer-events-auto flex max-w-[60vw] flex-wrap justify-end gap-1.5 sm:max-w-none sm:flex-nowrap", props.touch && "[&>button]:h-11 [&>button]:w-11 [&>button]:text-base")}>
-          <IconButton label="Settings / Pause (Esc)" onClick={props.onPause}>❚❚</IconButton>
-          <IconButton label="Sound (B)" onClick={props.onMute}>{props.muted ? "🔇" : "♪"}</IconButton>
-          <IconButton label="Map & Skins (M)" onClick={props.onMap}>🗺️</IconButton>
-          <IconButton label="Help (H)" onClick={props.onHelp}>?</IconButton>
-          <IconButton label="Photo mode (C)" onClick={props.onPhoto}>◎</IconButton>
-          <IconButton label="Change mount (G)" onClick={props.onSpecies}>
-            {props.species === "dragon" ? "🐉" : props.species === "owl" ? "🦉" : "🦅"}
-          </IconButton>
-        </div>
-        {s && !s.canSwitch && (
-          <div className="mt-1.5 text-right text-[10px] uppercase tracking-[0.2em] text-amber-100/50">land to swap mount</div>
-        )}
-      </Slot>
+      {/* icon buttons — each one its own slot: drag + resize individually in edit mode */}
+      {(
+        [
+          { id: "btn-pause", label: "Settings / Pause (Esc)", onClick: props.onPause, glyph: "\u275a\u275a" },
+          { id: "btn-sound", label: "Sound (B)", onClick: props.onMute, glyph: props.muted ? "\ud83d\udd07" : "\u266a" },
+          { id: "btn-map", label: "Map & Skins (M)", onClick: props.onMap, glyph: "\ud83d\uddfa\ufe0f" },
+          { id: "btn-help", label: "Help (H)", onClick: props.onHelp, glyph: "?" },
+          { id: "btn-photo", label: "Photo mode (C)", onClick: props.onPhoto, glyph: "\u25ce" },
+          {
+            id: "btn-species",
+            label: "Change mount (G)",
+            onClick: props.onSpecies,
+            glyph: props.species === "dragon" ? "\ud83d\udc09" : props.species === "owl" ? "\ud83e\udd89" : "\ud83e\udd85",
+          },
+        ] as const
+      ).map((b, i, arr) => {
+        const pitch = props.touch ? 50 : 38;
+        return (
+          <Slot
+            key={b.id}
+            id={b.id}
+            {...slotProps}
+            origin="top right"
+            style={{ right: 12 + (arr.length - 1 - i) * pitch, top: 12 }}
+            selected={selected === b.id}
+          >
+            <div className={cn("pointer-events-auto", props.touch && "[&>button]:h-11 [&>button]:w-11 [&>button]:text-base")}>
+              <IconButton label={b.label} onClick={b.onClick}>
+                {b.glyph}
+              </IconButton>
+            </div>
+            {b.id === "btn-species" && s && !s.canSwitch && (
+              <div className="mt-1.5 w-24 -translate-x-8 text-right text-[10px] uppercase tracking-[0.2em] text-amber-100/50">
+                land to swap mount
+              </div>
+            )}
+          </Slot>
+        );
+      })}
+
+      {/* minimap */}
+      {props.minimapOn && (
+        <Slot
+          id="minimap"
+          {...slotProps}
+          origin={props.touch ? "top right" : "bottom left"}
+          style={props.touch ? { right: 12, top: 72 } : { left: 12, bottom: 140 }}
+          selected={selected === "minimap"}
+        >
+          <MinimapView px={s?.px ?? 0} pz={s?.pz ?? 0} heading={s?.heading ?? 0} friends={props.friends} />
+        </Slot>
+      )}
 
       {/* flight data */}
       <Slot
@@ -212,7 +255,7 @@ export function Hud(props: {
         <div className={cn(panel, "w-44 px-4 py-3 sm:w-52")}>
           <div className="flex items-baseline justify-between">
             <span className="text-[10px] uppercase tracking-[0.3em] text-amber-100/60">{s?.mode ?? "Hovering"}</span>
-            <span className="text-[10px] tabular-nums text-amber-100/40">{s ? `${s.fps} fps` : ""}</span>
+            <span className="text-[10px] tabular-nums text-amber-100/40">{s ? `${s.fps} fps${s.ping >= 0 ? ` \u00b7 ${s.ping}ms` : ""}` : ""}</span>
           </div>
           <div className="mt-1 flex items-end gap-1">
             <span className="font-display text-3xl font-bold tabular-nums leading-none">{speed}</span>

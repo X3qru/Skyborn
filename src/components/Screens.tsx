@@ -292,6 +292,10 @@ export function PauseMenu(props: {
   players: number;
   resScale: number;
   onResScale: (v: number) => void;
+  touchStyle: "joystick" | "arrows" | "off";
+  onTouchStyle: (s: "joystick" | "arrows" | "off") => void;
+  minimap: boolean;
+  onMinimap: () => void;
   nameTaken: boolean;
   account: string | null;
   onLogout: () => void;
@@ -327,6 +331,7 @@ export function PauseMenu(props: {
 
         <div className="my-4 space-y-1">
           {toggle("Sound", null, !props.muted, props.onMute)}
+          {toggle("Minimap", props.minimap ? "Live map in the corner — riders & sky isles" : "Corner map hidden", props.minimap, props.onMinimap)}
           {!props.touch &&
             toggle(
               "Mouse flight controls",
@@ -337,6 +342,31 @@ export function PauseMenu(props: {
           {toggle("Invert pitch", props.invert ? "W / mouse-up dives" : "W / mouse-up climbs", props.invert, props.onInvert)}
           {toggle("Edit HUD layout", props.touch ? "Drag panels, joystick and buttons anywhere" : "Drag panels anywhere and scale them", props.editHud, props.onEditHud)}
         </div>
+        {props.touch && (
+          <div className="mb-3 flex items-center justify-center gap-2.5">
+            <span className="font-serif-soft text-sm text-amber-100/70">Touch controls</span>
+            <div className="flex rounded-full border border-amber-100/20 bg-black/30 p-1">
+              {(
+                [
+                  ["joystick", "Joystick"],
+                  ["arrows", "Arrow keys"],
+                  ["off", "Off"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => props.onTouchStyle(id)}
+                  className={cn(
+                    "rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap tracking-wide transition",
+                    props.touchStyle === id ? "bg-amber-300 text-stone-900" : "text-amber-100/75 hover:text-amber-50",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="flex flex-col items-center gap-3">
           <QualityPicker value={props.quality} onChange={props.onQuality} />
           <ResolutionSlider value={props.resScale} onChange={props.onResScale} />

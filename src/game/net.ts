@@ -109,7 +109,7 @@ export function lerpSnapshot(a: FlightSnapshot, b: FlightSnapshot, k: number): F
   return o as unknown as FlightSnapshot;
 }
 
-const SEND_HZ = 12;
+const SEND_HZ = 20;
 
 /** Saved session token — resumes the login without re-typing the password. */
 const TOKEN_KEY = "skyborne_token";
@@ -141,6 +141,11 @@ export class NetClient {
   private sendT = 0;
   /** Auth intent queued while the socket is still connecting (sent on open). */
   private pendingAuth: string | null = null;
+  /** Round-trip latency to the relay in ms (-1 = unknown/offline), read by the HUD. */
+  pingMs = -1;
+  private pingSeq = 0;
+  private pingT = 0;
+  private pingSent = new Map<number, number>();
 
   constructor(
     private url: string,
@@ -180,6 +185,8 @@ export class NetClient {
       const was = this.connected;
       this.connected = false;
       this.accepted = false;
+      this.pingMs = -1;
+      this.pingSent.clear();
       if (was && !this.closed) this.ev.onClose();
     };
     ws.onerror = () => {
@@ -235,7 +242,19 @@ export class NetClient {
 
   /** Throttled pose sender — call every frame with the local snapshot. */
   tick(dt: number, snap: FlightSnapshot) {
-    if (!this.connected || !this.accepted) return;
+    if (!this.connected) return;
+    this.pingT -= dt;
+    if (this.pingT <= 0) {
+      this.pingT = 2;
+      const n = ++this.pingSeq;
+      this.pingSent.set(n, performance.now());
+      if (this.pingSent.size > 6) {
+        const oldest = this.pingSent.keys().next().value;
+        if (oldest !== undefined) this.pingSent.delete(oldest);
+      }
+      this.raw({ t: "ping", n });
+    }
+    if (!this.accepted) return;
     this.sendT -= dt;
     if (this.sendT > 0) return;
     this.sendT = 1 / SEND_HZ;
@@ -274,13 +293,20 @@ export class NetClient {
       sp?: string;
       s?: unknown;
       players?: { id: string; name: string; sp: string }[];
+      n?: number;
     };
     try {
       m = JSON.parse(data) as typeof m;
     } catch {
       return;
     }
-    if (m.t === "list" && Array.isArray(m.players)) {
+    if (m.t === "pong" && typeof m.n === "number") {
+      const sent = this.pingSent.get(m.n);
+      if (sent !== undefined) {
+        this.pingMs = Math.max(0, Math.round(performance.now() - sent));
+        this.pingSent.delete(m.n);
+      }
+    } else if (m.t === "list" && Array.isArray(m.players)) {
       for (const p of m.players) this.ev.onJoin(p.id, p.name, cleanSpecies(p.sp));
     } else if (m.t === "join" && m.id) {
       this.ev.onJoin(m.id, m.name ?? "Skyfarer", cleanSpecies(m.sp));
