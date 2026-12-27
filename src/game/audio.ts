@@ -117,6 +117,7 @@ export class AudioEngine {
   private chord = 0;
   private lastChime = 0;
   private lastFlap = 0;
+  private thunderT = 6;
 
   start() {
     if (this.ctx) {
@@ -301,6 +302,17 @@ export class AudioEngine {
       0.28,
     );
     this.rainGain.gain.setTargetAtTime(this.rainAmt * 0.11, now, 0.5);
+
+    // Distant synthesised thunder during rain (layered velvet-noise rumbles)
+    if (this.rainAmt > 0.3 && !this.muted) {
+      this.thunderT -= dt * (0.5 + this.rainAmt);
+      if (this.thunderT <= 0) {
+        this.thunderT = 4 + Math.random() * 9;
+        const s = 0.22 + this.rainAmt * 0.4;
+        this.burst(110, 42, s, 0.35, 2.6, "lowpass", 0.4);
+        this.burst(64, 34, s * 0.7, 0.8, 3.4, "lowpass", 0.35);
+      }
+    }
     this.windFilter.frequency.setTargetAtTime(190 + k * 290, now, 0.3);
 
     // Smooth, tranquil mountain-air dive whoosh (deep rounded swell + airy whisper — zero harsh static)

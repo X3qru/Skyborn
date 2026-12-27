@@ -40,7 +40,7 @@ export interface TileData {
   z0: number;
   size: number;
   res: number;
-  positions: Float32Array;
+  positions: Uint16Array; // quantized: xz = q * size/65535, y = POS_Y0 + q * POS_YRANGE/65535
   normals: Float32Array;
   biome: Float32Array; // vec4: valley, canyon, peaks, jungle
   biome2: Float32Array; // vec4: desert, tundra, spare, spare
@@ -56,10 +56,15 @@ export interface TileData {
   deadTree: Float32Array;
   iceShard: Float32Array;
   grass: Float32Array;
+  flowers: Float32Array;
   structures: Structure[];
 }
 
 const B = newBiomes();
+
+/** Terrain position quantization range for y (xz uses the tile size). */
+export const POS_Y0 = -256;
+export const POS_YRANGE = 1536;
 
 function slopeAt(x: number, z: number, h: number) {
   const hx = heightAt(x + 3, z) - h;
@@ -386,6 +391,35 @@ export function generateTile(req: TileRequest): TileData {
     }
   }
 
+  // Baked directional horizon occlusion for near tiles: sky visibility from
+  // terrain mass in 6 directions (soft crevice/contact darkening, zero runtime cost).
+  const ao = level <= 1 ? new Float32Array(half * half) : null;
+  if (ao) {
+    const RADII = level === 0 ? [12, 36] : [24, 72];
+    for (let j = 0; j < half; j++) {
+      for (let i = 0; i < half; i++) {
+        const gi = Math.min(i * 2, res) + M;
+        const gj = Math.min(j * 2, res) + M;
+        const h = H[gj * G + gi];
+        const x = x0 + (gi - M) * step;
+        const z = z0 + (gj - M) * step;
+        let acc = 0;
+        for (let d = 0; d < 6; d++) {
+          const a = (d / 6) * Math.PI * 2;
+          const ca = Math.cos(a);
+          const sa = Math.sin(a);
+          let tMax = 0;
+          for (const r of RADII) {
+            const t = (heightAt(x + ca * r, z + sa * r) - h) / r;
+            if (t > tMax) tMax = t;
+          }
+          acc += tMax / (1 + tMax);
+        }
+        ao[j * half + i] = Math.max(0.3, 1 - (acc / 6) * 1.5);
+      }
+    }
+  }
+
   const skirtCount = 4 * n;
   const vcount = n * n + skirtCount;
   const positions = new Float32Array(vcount * 3);
@@ -427,7 +461,7 @@ export function generateTile(req: TileRequest): TileData {
       const hi2 = Math.min(half - 1, hi + (i & 1));
       const hj2 = Math.min(half - 1, hj + (j & 1));
       light[v * 3] = (vis[hj * half + hi] + vis[hj * half + hi2] + vis[hj2 * half + hi] + vis[hj2 * half + hi2]) / 4;
-      light[v * 3 + 1] = clamp(1 - occ * 1.2, 0.3, 1);
+      light[v * 3 + 1] = ao ? (ao[hj * half + hi] + ao[hj * half + hi2] + ao[hj2 * half + hi] + ao[hj2 * half + hi2]) / 4 : clamp(1 - occ * 1.2, 0.3, 1);
       light[v * 3 + 2] = BV[k] > 0.05 ? forestDensity(x0 + i * step, z0 + j * step) * BV[k] : BJ[k] > 0.05 ? jungleDensity(x0 + i * step, z0 + j * step) * BJ[k] : 0;
     }
   }
@@ -488,6 +522,7 @@ export function generateTile(req: TileRequest): TileData {
   const deadTree: number[] = [];
   const iceShard: number[] = [];
   const grass: number[] = [];
+  const flowers: number[] = [];
 
   if (level <= 1) {
     const ex = exclusions(features);
@@ -506,6 +541,7 @@ export function generateTile(req: TileRequest): TileData {
         const x = (ix + 0.1 + 0.8 * hash2(ix, iz, 51)) * S;
         const z = (iz + 0.1 + 0.8 * hash2(ix, iz, 52)) * S;
         if (!inTile(x, z)) continue;
+        if (level === 1 && hash2(ix, iz, 59) > 0.5) continue; // sparser mid-range LOD
         const { h, slope, k } = sample(x, z);
         if (h < 1.6) continue;
         if (blocked(x, z)) continue;
@@ -618,7 +654,35 @@ export function generateTile(req: TileRequest): TileData {
         records[j] = t;
       }
       for (const rec of records) grass.push(...rec);
+
+      // wildflower scatter in valley/jungle clearings (procedural)
+      const FS = 5.5;
+      for (let ix = Math.floor(x0 / FS); ix <= Math.floor((x0 + size) / FS); ix++) {
+        for (let iz = Math.floor(z0 / FS); iz <= Math.floor((z0 + size) / FS); iz++) {
+          const x = (ix + hash2(ix, iz, 71)) * FS;
+          const z = (iz + hash2(ix, iz, 72)) * FS;
+          if (!inTile(x, z)) continue;
+          const { h, slope, k } = sample(x, z);
+          if (h < 0.7 || slope > 0.45) continue;
+          if (BV[k] < 0.45 && BJ[k] < 0.45) continue;
+          if (noise2(x / 26, z / 26) < 0.1) continue;
+          if (hash2(ix, iz, 74) > 0.42) continue;
+          if (blocked(x, z)) continue;
+          flowers.push(x - x0, h - 0.05, z - z0, 0.7 + hash2(ix, iz, 76) * 0.6, hash2(ix, iz, 77) * 6.28, Math.floor(hash2(ix, iz, 75) * 5));
+        }
+      }
     }
+  }
+
+  // Quantise positions to uint16 (tile-local xz, absolute y): halves the
+  // streamed payload and transient memory. Shared edges quantise identically
+  // on both neighbouring tiles, so seams stay crack-free.
+  const qpos = new Uint16Array(positions.length);
+  const qxz = 65535 / size;
+  for (let i = 0; i < vcount; i++) {
+    qpos[i * 3] = clamp(Math.round(positions[i * 3] * qxz), 0, 65535);
+    qpos[i * 3 + 1] = clamp(Math.round(((positions[i * 3 + 1] - POS_Y0) / POS_YRANGE) * 65535), 0, 65535);
+    qpos[i * 3 + 2] = clamp(Math.round(positions[i * 3 + 2] * qxz), 0, 65535);
   }
 
   return {
@@ -629,7 +693,7 @@ export function generateTile(req: TileRequest): TileData {
     z0,
     size,
     res,
-    positions,
+    positions: qpos,
     normals,
     biome,
     biome2,
@@ -645,6 +709,7 @@ export function generateTile(req: TileRequest): TileData {
     deadTree: new Float32Array(deadTree),
     iceShard: new Float32Array(iceShard),
     grass: new Float32Array(grass),
+    flowers: new Float32Array(flowers),
     structures,
   };
 }

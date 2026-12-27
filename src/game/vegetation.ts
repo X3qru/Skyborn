@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { SUN_UNIFORM } from "./atmosphere";
+import type { PropAtlas } from "./textures";
 import { mulberry32 } from "./noise";
 
 export function paint(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, shade?: (y: number, x: number, z: number) => number) {
@@ -19,8 +20,18 @@ export function paint(geo: THREE.BufferGeometry, color: THREE.ColorRepresentatio
   return g;
 }
 
+/** Remap a geometry's 0..1 UVs into a trim-sheet rect [u0, v0, u1, v1]. */
+function remapUVs(geo: THREE.BufferGeometry, rect: [number, number, number, number]) {
+  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
+  if (!uv) return geo;
+  const [u0, v0, u1, v1] = rect;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
+  uv.needsUpdate = true;
+  return geo;
+}
+
 /** Cluster of alpha-tested leaf cards with soft "spherical" normals. */
-function crown(cards: number, rx: number, ry: number, cy: number, size: number, seed: number) {
+function crown(cards: number, rx: number, ry: number, cy: number, size: number, seed: number, uvRect?: [number, number, number, number]) {
   const rnd = mulberry32(seed);
   const pos: number[] = [];
   const nor: number[] = [];
@@ -52,7 +63,7 @@ function crown(cards: number, rx: number, ry: number, cy: number, size: number, 
       pos.push(q.x, q.y, q.z);
       const nn = new THREE.Vector3(q.x / rx, (q.y - cy) / ry + 0.35, q.z / rx).normalize();
       nor.push(nn.x, nn.y, nn.z);
-      uv.push(u, v);
+      uv.push(uvRect ? uvRect[0] + u * (uvRect[2] - uvRect[0]) : u, uvRect ? uvRect[1] + v * (uvRect[3] - uvRect[1]) : v);
     }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
@@ -73,7 +84,7 @@ function limb(from: THREE.Vector3, to: THREE.Vector3, r0: number, r1: number) {
   return g;
 }
 
-function mapleTrunk() {
+function mapleTrunk(barkRect?: [number, number, number, number]) {
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const parts = [
     limb(V(0, -0.5, 0), V(0.2, 3.6, 0), 0.62, 0.36),
@@ -82,7 +93,8 @@ function mapleTrunk() {
     limb(V(0.2, 3.6, 0), V(0, 7.6, -1.1), 0.28, 0.08),
     limb(V(0.1, 2.6, 0), V(-0.4, 5.2, 1.9), 0.2, 0.07),
   ].map((g) => paint(g, 0x4a2f22));
-  return mergeGeometries(parts)!;
+  const merged = mergeGeometries(parts)!;
+  return barkRect ? remapUVs(merged, barkRect) : merged;
 }
 
 function blob(x: number, y: number, z: number, r: number, seed: number) {
@@ -110,17 +122,17 @@ function mapleLow() {
   return mergeGeometries([...parts, trunk])!;
 }
 
-function pine(snowy: boolean) {
+function pine(snowy: boolean, tiers = 4, segs = 9) {
   const rnd = mulberry32(snowy ? 21 : 20);
   const parts: THREE.BufferGeometry[] = [];
   const green = new THREE.Color(0x24553a);
   const tip = new THREE.Color(0x3d7a4c);
   const snow = new THREE.Color(0xeef3ff);
-  for (let t = 0; t < 4; t++) {
-    const r = 3.3 - t * 0.62;
-    const h = 3.8 - t * 0.3;
-    const y0 = 2.2 + t * 1.9;
-    let g: THREE.BufferGeometry = new THREE.ConeGeometry(r, h, 9, 3, true);
+  for (let t = 0; t < tiers; t++) {
+    const r = 3.3 - t * (1.9 / Math.max(1, tiers - 1));
+    const h = 3.8 - t * (0.9 / Math.max(1, tiers - 1));
+    const y0 = 2.2 + t * (5.7 / Math.max(1, tiers - 1));
+    let g: THREE.BufferGeometry = new THREE.ConeGeometry(r, h, segs, 3, true);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       if (p.getY(i) < -h / 2 + 0.01) {
@@ -149,9 +161,33 @@ function pine(snowy: boolean) {
   return mergeGeometries(parts)!;
 }
 
-function rock() {
-  const g = blob(0, 0.7, 0, 1.7, 88);
+function rockGeo(detail = 1) {
+  const g = new THREE.IcosahedronGeometry(1.7, detail);
+  const p = g.attributes.position;
+  const rnd = mulberry32(88);
+  const jitter = new Map<string, number>();
+  for (let i = 0; i < p.count; i++) {
+    const key = `${p.getX(i).toFixed(2)},${p.getY(i).toFixed(2)},${p.getZ(i).toFixed(2)}`;
+    if (!jitter.has(key)) jitter.set(key, 0.72 + rnd() * 0.56);
+    const k = jitter.get(key)!;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.82 + 0.7, p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
   return paint(g, 0xffffff, (y) => THREE.MathUtils.clamp(0.65 + y * 0.18, 0.55, 1.05));
+}
+
+/** Tiny crossed-quad wildflowers; instance colour picks the petal tint. */
+function flowerGeo() {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 2; k++) {
+    const g = new THREE.PlaneGeometry(0.66, 0.58);
+    g.translate(0, 0.27, 0);
+    g.rotateY((k * Math.PI) / 2);
+    parts.push(paint(g, 0xffffff));
+  }
+  const merged = mergeGeometries(parts)!;
+  merged.deleteAttribute("uv");
+  return merged;
 }
 
 /** Curved-trunk palm with drooping fronds; vertex colours take the instance tint. */
@@ -243,7 +279,7 @@ function iceShardGeo() {
   return mergeGeometries(parts)!;
 }
 
-function grassTuft() {
+function grassTuft(uvRect?: [number, number, number, number]) {
   const parts: THREE.BufferGeometry[] = [];
   for (let k = 0; k < 3; k++) {
     const g = new THREE.PlaneGeometry(3.0, 1.7);
@@ -253,20 +289,14 @@ function grassTuft() {
     for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
     parts.push(g);
   }
-  return mergeGeometries(parts)!;
+  const merged = mergeGeometries(parts)!;
+  return uvRect ? remapUVs(merged, uvRect) : merged;
 }
 
 type Shader = Parameters<THREE.Material["onBeforeCompile"]>[0];
 
 export function createVegetation(
-  textures: {
-    leaves: THREE.Texture;
-    grass: THREE.Texture;
-    bark: THREE.Texture;
-    barkNormal: THREE.Texture;
-    rock: THREE.Texture;
-    rockNormal: THREE.Texture;
-  },
+  atlas: PropAtlas,
   time: { value: number },
   msaa: boolean,
   occlude: { value: number },
@@ -317,7 +347,7 @@ export function createVegetation(
   };
 
   const foliageMat = new THREE.MeshLambertMaterial({
-    map: textures.leaves,
+    map: atlas.map,
     alphaTest: 0.4,
     side: THREE.DoubleSide,
     alphaToCoverage: msaa,
@@ -344,8 +374,8 @@ export function createVegetation(
 
   const woodMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    map: textures.bark,
-    normalMap: textures.barkNormal,
+    map: atlas.map,
+    normalMap: atlas.normalMap,
     normalScale: new THREE.Vector2(1.2, 1.2),
     roughness: 0.9,
     metalness: 0.02,
@@ -353,15 +383,15 @@ export function createVegetation(
 
   const rockMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    map: textures.rock,
-    normalMap: textures.rockNormal,
+    map: atlas.map,
+    normalMap: atlas.normalMap,
     normalScale: new THREE.Vector2(1.3, 1.3),
     roughness: 0.88,
     metalness: 0.04,
   });
 
   const grassMat = new THREE.MeshLambertMaterial({
-    map: textures.grass,
+    map: atlas.map,
     alphaTest: 0.35,
     side: THREE.DoubleSide,
     alphaToCoverage: msaa,
@@ -398,18 +428,22 @@ export function createVegetation(
 
   return {
     grassFade,
-    mapleFoliage: crown(34, 4.6, 3.5, 7.2, 3.6, 7),
-    mapleTrunk: mapleTrunk(),
+    mapleFoliage: crown(34, 4.6, 3.5, 7.2, 3.6, 7, atlas.rects.leaves),
+    mapleTrunk: mapleTrunk(atlas.rects.bark),
     mapleLow: mapleLow(),
     pine: pine(false),
+    pineLow: pine(false, 2, 7),
     snowPine: pine(true),
-    bush: crown(16, 1.9, 1.3, 1.0, 2.2, 12),
+    snowPineLow: pine(true, 2, 7),
+    bush: crown(16, 1.9, 1.3, 1.0, 2.2, 12, atlas.rects.leaves),
     palm: palmTree(),
     cactus: cactusPlant(),
     deadTree: deadTreeGeo(),
     iceShard: iceShardGeo(),
-    rock: rock(),
-    grass: grassTuft(),
+    rock: remapUVs(rockGeo(1), atlas.rects.rock),
+    rockLow: remapUVs(rockGeo(0), atlas.rects.rock),
+    flower: flowerGeo(),
+    grass: grassTuft(atlas.rects.grass),
     foliageMat,
     solidMat,
     woodMat,

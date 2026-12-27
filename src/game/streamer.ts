@@ -2,7 +2,8 @@
 import * as THREE from "three";
 import TerrainWorker from "./worker?worker&inline";
 import { buildStructures, type StructureMaterials } from "./structures";
-import type { TileData, TileRequest } from "./tileGen";
+import { POS_Y0, POS_YRANGE, type TileData, type TileRequest } from "./tileGen";
+import { heightAt } from "./world";
 import type { Vegetation } from "./vegetation";
 
 const SIZES = [256, 512, 1024, 2048, 4096, 8192];
@@ -28,6 +29,10 @@ interface Tile {
   grassTotal: number;
   falls: THREE.Vector3[];
   lastUsed: number;
+  minH: number;
+  maxH: number;
+  centerY: number;
+  radius: number;
 }
 
 function buildIndex(res: number) {
@@ -68,6 +73,8 @@ const COLORS = {
   iceShard: [0xbfe3ff].map((c) => new THREE.Color(c)),
 };
 
+const FLOWERS = [0xfff3f8, 0xff8fb3, 0xffd34d, 0xb79aff, 0xff7a59].map((c) => new THREE.Color(c));
+
 export class TerrainStreamer {
   readonly group = new THREE.Group();
   private tiles = new Map<string, Tile>();
@@ -79,6 +86,16 @@ export class TerrainStreamer {
   private indexCache = new Map<number, Uint16Array>();
   private frame = 0;
   private m = new THREE.Matrix4();
+  private m2 = new THREE.Matrix4();
+  private frustum = new THREE.Frustum();
+  private sphere = new THREE.Sphere();
+  // coarse heightfield for horizon occlusion tests (160 m cells, +-3.2 km)
+  private occCell = 160;
+  private occHalf = 20;
+  private occCx = Infinity;
+  private occCz = Infinity;
+  private occHs = new Float32Array(41 * 41).fill(NaN);
+  private occQueue: [number, number][] = [];
   private q = new THREE.Quaternion();
   private p = new THREE.Vector3();
   private s = new THREE.Vector3();
@@ -214,7 +231,70 @@ export class TerrainStreamer {
     }
   }
 
-  update(cam: THREE.Vector3) {
+  /** Amortised rebuild of the coarse occlusion heightfield around the camera. */
+  private stepOccGrid(cam: THREE.Vector3) {
+    if (Math.abs(cam.x - this.occCx) > 200 || Math.abs(cam.z - this.occCz) > 200) {
+      this.occCx = Math.round(cam.x / this.occCell) * this.occCell;
+      this.occCz = Math.round(cam.z / this.occCell) * this.occCell;
+      this.occHs.fill(NaN);
+      this.occQueue = [];
+      for (let j = -this.occHalf; j <= this.occHalf; j++)
+        for (let i = -this.occHalf; i <= this.occHalf; i++) this.occQueue.push([this.occCx + i * this.occCell, this.occCz + j * this.occCell]);
+    }
+    const n = Math.min(260, this.occQueue.length);
+    const W = this.occHalf * 2 + 1;
+    for (let k = 0; k < n; k++) {
+      const [x, z] = this.occQueue.pop()!;
+      const gi = Math.round((x - this.occCx) / this.occCell) + this.occHalf;
+      const gj = Math.round((z - this.occCz) / this.occCell) + this.occHalf;
+      if (gi >= 0 && gj >= 0 && gi < W && gj < W) this.occHs[gj * W + gi] = heightAt(x, z);
+    }
+  }
+
+  private occAt(x: number, z: number): number {
+    const W = this.occHalf * 2 + 1;
+    const gx = (x - this.occCx) / this.occCell + this.occHalf;
+    const gz = (z - this.occCz) / this.occCell + this.occHalf;
+    const i = Math.floor(gx);
+    const j = Math.floor(gz);
+    if (i < 0 || j < 0 || i >= W - 1 || j >= W - 1) return NaN;
+    const tx = gx - i;
+    const tz = gz - j;
+    const k = j * W + i;
+    const h00 = this.occHs[k];
+    const h10 = this.occHs[k + 1];
+    const h01 = this.occHs[k + W];
+    const h11 = this.occHs[k + W + 1];
+    if (Number.isNaN(h00 + h10 + h01 + h11)) return NaN;
+    return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
+  }
+
+  /** True when a nearer ridge fully hides this tile from the camera. */
+  private occludedByHorizon(t: Tile, cam: THREE.Vector3): boolean {
+    const size = SIZES[t.level];
+    const dx = t.x0 + size / 2 - cam.x;
+    const dz = t.z0 + size / 2 - cam.z;
+    const distC = Math.hypot(dx, dz);
+    const near = distC - size * 0.71;
+    if (near < 500) return false;
+    const ang = (t.maxH - cam.y) / near;
+    const ux = dx / distC;
+    const uz = dz / distC;
+    let horizon = -Infinity;
+    let horizonDist = 0;
+    for (let s = 120; s < near; s += 80) {
+      const h = this.occAt(cam.x + ux * s, cam.z + uz * s);
+      if (Number.isNaN(h)) continue;
+      const a = (h - cam.y) / s;
+      if (a > horizon) {
+        horizon = a;
+        horizonDist = s;
+      }
+    }
+    return horizon > ang + 0.0035 && near > horizonDist + 160;
+  }
+
+  update(cam: THREE.Vector3, camera?: THREE.Camera) {
     this.frame++;
     for (const t of this.visible) if (t.group) t.group.visible = false;
     this.visible.length = 0;
@@ -262,6 +342,29 @@ export class TerrainStreamer {
         t.grass.visible = dx * dx + dz * dz < 250 * 250 && cam.y < 260;
         t.grass.count = Math.floor(t.grassTotal * this.grassDensity);
       }
+    }
+
+    // Frustum + horizon-occlusion pre-cull: skip whole tiles the camera cannot
+    // see (behind it, off-screen, or hidden behind a ridge) so the renderer
+    // never traverses their children.
+    this.stepOccGrid(cam);
+    let frustum: THREE.Frustum | null = null;
+    if (camera) {
+      this.m2.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum = this.frustum.setFromProjectionMatrix(this.m2);
+    }
+    for (const t of this.visible) {
+      const g = t.group!;
+      if (frustum) {
+        const size = SIZES[t.level];
+        this.sphere.center.set(t.x0 + size / 2, t.centerY, t.z0 + size / 2);
+        this.sphere.radius = t.radius;
+        if (!frustum.intersectsSphere(this.sphere)) {
+          g.visible = false;
+          continue;
+        }
+      }
+      if (g.visible && this.occludedByHorizon(t, cam)) g.visible = false;
     }
   }
 
@@ -332,8 +435,21 @@ export class TerrainStreamer {
       index = buildIndex(d.res);
       this.indexCache.set(d.res, index);
     }
+    const inv = d.size / 65535;
+    const yStep = POS_YRANGE / 65535;
+    const posArr = new Float32Array(d.positions.length);
+    let minH = Infinity;
+    let maxH = -Infinity;
+    for (let i = 0; i < d.positions.length; i += 3) {
+      const y = POS_Y0 + d.positions[i + 1] * yStep;
+      posArr[i] = d.positions[i] * inv;
+      posArr[i + 1] = y;
+      posArr[i + 2] = d.positions[i + 2] * inv;
+      if (y < minH) minH = y;
+      if (y > maxH) maxH = y;
+    }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(d.positions, 3));
+    geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
     geo.setAttribute("normal", new THREE.BufferAttribute(d.normals, 3));
     geo.setAttribute("aBiome", new THREE.BufferAttribute(d.biome, 4));
     geo.setAttribute("aBiome2", new THREE.BufferAttribute(d.biome2, 4));
@@ -353,6 +469,10 @@ export class TerrainStreamer {
       grassTotal: 0,
       falls: [],
       lastUsed: this.frame,
+      minH,
+      maxH,
+      centerY: (minH + maxH) / 2,
+      radius: Math.sqrt(d.size * d.size * 0.5 + ((maxH - minH) / 2) ** 2) + 48,
     };
     const group = t.group!;
     group.position.set(d.x0, 0, d.z0);
@@ -370,8 +490,8 @@ export class TerrainStreamer {
     } else {
       this.instanced(t, d.maple, v.mapleLow, v.solidMat, (type, i) => jitter(COLORS.maple[type], i), false);
     }
-    this.instanced(t, d.pine, v.pine, v.solidMat, (type, i) => jitter(COLORS.pine[type], i), near, 1.1);
-    this.instanced(t, d.snowPine, v.snowPine, v.solidMat, (_t, i) => jitter(COLORS.pine[1], i), near, 1.1);
+    this.instanced(t, d.pine, near ? v.pine : v.pineLow, v.solidMat, (type, i) => jitter(COLORS.pine[type], i), near, 1.1);
+    this.instanced(t, d.snowPine, near ? v.snowPine : v.snowPineLow, v.solidMat, (_t, i) => jitter(COLORS.pine[1], i), near, 1.1);
     if (near) {
       this.instanced(t, d.broadleaf, v.mapleFoliage, v.foliageMat, (type, i) => jitter(COLORS.broadleaf[type & 3], i), true);
       this.instanced(t, d.broadleaf, v.mapleTrunk, v.woodMat, () => null, true);
@@ -384,7 +504,7 @@ export class TerrainStreamer {
     this.instanced(t, d.iceShard, v.iceShard, v.solidMat, (type, i) => jitter(COLORS.iceShard[type & 1], i), near);
     const bushes = this.instanced(t, d.bush, v.bush, v.foliageMat, (type, i) => jitter(COLORS.bush[type & 3], i), false);
     bushes?.layers.set(1);
-    this.instanced(t, d.rock, v.rock, v.rockMat, (type, i) => jitter(COLORS.rock[type & 6], i), near);
+    this.instanced(t, d.rock, near ? v.rock : v.rockLow, v.rockMat, (type, i) => jitter(COLORS.rock[type & 6], i), near);
     const grass = this.instanced(t, d.grass, v.grass, v.grassMat, (type, i) => jitter(COLORS.grass[type & 6], i), false);
     if (grass) {
       grass.layers.set(1);
@@ -392,6 +512,7 @@ export class TerrainStreamer {
       t.grass = grass;
       t.grassTotal = grass.count;
     }
+    this.instanced(t, d.flowers, v.flower, v.solidMat, (type, i) => jitter(FLOWERS[type & 4], i), false);
 
     if (d.structures.length) {
       const built = buildStructures(d.structures, d.x0, d.z0, this.structMats);

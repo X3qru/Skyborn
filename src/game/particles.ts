@@ -331,6 +331,9 @@ export class Trail {
   private pos: Float32Array;
   private col: Float32Array;
   private acc = 0;
+  private side = new THREE.Vector3();
+  private dir = new THREE.Vector3();
+  private view = new THREE.Vector3();
 
   constructor(private n = 40) {
     this.pos = new Float32Array(n * 6);
@@ -354,16 +357,16 @@ export class Trail {
     this.acc += dt;
     if (!this.pts.length || this.acc > 1 / 60) {
       this.acc = 0;
-      this.pts.unshift(tip.clone());
+      // pool: recycle the oldest trail point instead of cloning per sample
+      const v = this.pts.length >= this.n ? this.pts.pop()! : new THREE.Vector3();
+      v.copy(tip);
+      this.pts.unshift(v);
       this.strength.unshift(strength);
-      if (this.pts.length > this.n) {
-        this.pts.pop();
-        this.strength.pop();
-      }
+      if (this.strength.length > this.n) this.strength.pop();
     } else this.pts[0].copy(tip);
-    const side = new THREE.Vector3();
-    const dir = new THREE.Vector3();
-    const view = new THREE.Vector3();
+    const side = this.side;
+    const dir = this.dir;
+    const view = this.view;
     for (let i = 0; i < this.n; i++) {
       const p = this.pts[Math.min(i, this.pts.length - 1)];
       const q = this.pts[Math.min(i + 1, this.pts.length - 1)];
@@ -387,6 +390,9 @@ export class Birds {
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private time = { value: 0 };
+  private up = new THREE.Vector3(0, 1, 0);
+  private one = new THREE.Vector3(1, 1, 1);
+  private pos = new THREE.Vector3();
 
   constructor(private per = 13) {
     const g = new THREE.BufferGeometry();
@@ -432,8 +438,9 @@ export class Birds {
         const x = f.c.x + Math.cos(a) * r;
         const z = f.c.z + Math.sin(a) * r;
         const y = f.c.y + Math.sin(time * 0.6 + i) * 2 + ((i * 5) % 7);
-        this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a);
-        this.m.compose(new THREE.Vector3(x, y, z), this.q, new THREE.Vector3(1, 1, 1));
+        this.q.setFromAxisAngle(this.up, -a);
+        this.pos.set(x, y, z);
+        this.m.compose(this.pos, this.q, this.one);
         this.mesh.setMatrixAt(fi * this.per + i, this.m);
       }
     });

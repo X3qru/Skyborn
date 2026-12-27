@@ -13,13 +13,20 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
       data.positions.buffer,
       data.normals.buffer,
       data.biome.buffer,
+      data.biome2.buffer,
       data.light.buffer,
       data.maple.buffer,
+      data.broadleaf.buffer,
       data.pine.buffer,
       data.snowPine.buffer,
       data.bush.buffer,
       data.rock.buffer,
+      data.palm.buffer,
+      data.cactus.buffer,
+      data.deadTree.buffer,
+      data.iceShard.buffer,
       data.grass.buffer,
+      data.flowers.buffer,
     ] as ArrayBuffer[]);
   } else {
     const noise2d = makeNoise2D(512);

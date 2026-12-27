@@ -18,21 +18,18 @@ import { TerrainStreamer } from "./streamer";
 import { createStructureMaterials } from "./structures";
 import { createTerrainMaterial } from "./terrainMaterial";
 import {
-  barkTextures,
   featherTexture,
-  grassTexture,
   griffinBodyNormalTexture,
   griffinBodyTexture,
   griffinFeatherTexture,
   griffinWingNormalTexture,
   griffinWingTexture,
-  leafClusterTexture,
-  rockTextures,
   scaleTextures,
   singleLeafTexture,
   structureDetailTexture,
   wingNormalTexture,
   wingTexture,
+  propAtlas,
 } from "./textures";
 import {
   createRain,
@@ -435,21 +432,7 @@ export class Game {
     const q = QUALITY[this.quality];
     const initialDragonSkin = getDragonSkin(this.dragonSkin);
     const scales = scaleTextures(initialDragonSkin);
-    const bark = barkTextures();
-    const rocks = rockTextures();
-    const veg = createVegetation(
-      {
-        leaves: leafClusterTexture(),
-        grass: grassTexture(),
-        bark: bark.map,
-        barkNormal: bark.normal,
-        rock: rocks.map,
-        rockNormal: rocks.normal,
-      },
-      this.timeU,
-      true,
-      this.occludeU,
-    );
+    const veg = createVegetation(propAtlas(), this.timeU, true, this.occludeU);
     const structMats = createStructureMaterials(noise2d, structureDetailTexture(), this.timeU, this.pointScale, this.occludeU);
     const terrainMat = createTerrainMaterial(noise2d, this.timeU);
     this.streamer.init(terrainMat, veg, structMats);
@@ -638,7 +621,7 @@ export class Game {
     const dt = clamp(raw, 1 / 240, 0.09); // never 0 (avoids 0/0 NaN) and never a huge jump
 
     if (!this.ready) {
-      this.streamer.update(this.camera.position);
+      this.streamer.update(this.camera.position, this.camera);
       const p = this.streamer.loadProgress(this.camera.position);
       this.cb.onProgress(0.2 + p * 0.8, p < 0.5 ? "Raising mountains…" : "Planting maple groves…");
       if (p >= 0.999 || performance.now() - this.loadStart > 60000) {
@@ -727,7 +710,7 @@ export class Game {
     this.chase.update(dt, t, this.camera, f, this.input, !this.started);
     this.camera.updateMatrixWorld();
     this.occludeU.value = this.camera.position.distanceTo(f.pos);
-    this.streamer.update(this.camera.position);
+    this.streamer.update(this.camera.position, this.camera);
 
 
     // atmosphere follows the biome under the dragon

@@ -1241,3 +1241,53 @@ export function structureDetailTexture() {
   void bc;
   return tex(outC, false, true);
 }
+
+// ---------------------------------------------------------------- trim sheet
+export interface PropAtlas {
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  rects: { leaves: [number, number, number, number]; grass: [number, number, number, number]; bark: [number, number, number, number]; rock: [number, number, number, number] };
+}
+
+/**
+ * One trim-sheet atlas for all textured vegetation props: the leaf, grass,
+ * bark and rock diffuse paintings share a single 1024 texture (and bark/rock
+ * normals a second), so the GPU uploads two textures instead of six and every
+ * prop material binds the same images. UVs are remapped per geometry.
+ */
+export function propAtlas(): PropAtlas {
+  const S = 1024;
+  const [c, g] = canvas(S, S);
+  const [nc, ng] = canvas(S, S);
+  ng.fillStyle = "rgb(128,128,255)";
+  ng.fillRect(0, 0, S, S);
+  const bark = barkTextures();
+  const rock = rockTextures();
+  const draw = (tgt: CanvasRenderingContext2D, t: THREE.Texture, x: number, y: number) => {
+    const img = t.image as HTMLCanvasElement;
+    tgt.drawImage(img, x, y, img.width, img.height);
+  };
+  draw(g, leafClusterTexture(), 0, 0);
+  draw(g, bark.map, 256, 0);
+  draw(g, rock.map, 512, 0);
+  draw(g, grassTexture(), 768, 0);
+  draw(ng, bark.normal, 256, 0);
+  draw(ng, rock.normal, 512, 0);
+  const inset = 3;
+  const rect = (x: number, y: number, w: number, h: number): [number, number, number, number] => [
+    (x + inset) / S,
+    1 - (y + h - inset) / S,
+    (x + w - inset) / S,
+    1 - (y + inset) / S,
+  ];
+  return {
+    map: tex(c, true),
+    normalMap: tex(nc, false),
+    rects: {
+      leaves: rect(0, 0, 256, 256),
+      bark: rect(256, 0, 256, 256),
+      rock: rect(512, 0, 256, 256),
+      grass: rect(768, 0, 128, 128),
+    },
+  };
+}
